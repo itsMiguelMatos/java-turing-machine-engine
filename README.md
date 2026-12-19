@@ -75,26 +75,9 @@ record Rule(String next, List<Character> write, List<Move> moves) {}
 
 These are abbreviated declarations from [Engine.java](src/main/java/turing/Engine.java). A hash map associates each key with its possible rules. A list of rules rather than a single rule makes nondeterministic execution possible without changing the representation of a machine.
 
-```mermaid
-flowchart LR
- subgraph Memory["Tape storage"]
- T["TreeMap of nonblank cells"]
- H["Head position: long"]
- end
- subgraph Control["Finite control"]
- Q["Current state"]
- D["Transition table"]
- end
- T -->|"Read at head"| K["Key: state + symbols"]
- H --> K
- Q --> K
- K --> D
- D -->|"Selected rule"| U["Write symbols / move heads"]
- U --> T
- U --> H
- U --> Q
- U --> J["Undo journal"]
-```
+![Anatomy of one transition](docs/transition-anatomy.svg)
+
+The diagram follows step 5 to step 6 of the binary increment trace. The highlighted cell moves from address 3 to address 2 after the write.
 
 The formal alphabet is implicit in this version. The parser checks tape arity but does not enforce a separately declared alphabet.
 
@@ -125,18 +108,15 @@ This avoids storing a full copy of the tape for every deterministic step. The tr
 
 ## 04 / When there is more than one possible rule
 
-```mermaid
-flowchart TD
- A["Initial configuration"] --> B["Rule 0"]
- A --> C["Rule 1"]
- B --> D["Configuration B"]
- C --> E["Configuration C"]
- D --> F["Reject"]
- E --> G["Rule 0"]
- E --> H["Rule 1"]
- G --> I["Accept"]
- H --> J["Further configurations"]
+```text
+Depth 0       initial configuration
+                    /       \\
+Depth 1         rule 0     rule 1
+                  |         /   \\
+Depth 2         reject   accept  pending
 ```
+
+The queue expands configurations in increasing depth, rather than following a single branch indefinitely.
 
 The nondeterministic executor uses breadth-first search. Each branch receives its own copy of the tapes, so a write in one branch cannot modify another. Breadth-first traversal can find an accepting configuration at finite depth, provided the expansion budget is sufficient.
 
