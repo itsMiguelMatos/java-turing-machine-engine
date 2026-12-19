@@ -1,4 +1,6 @@
-# Turing Machine / Java
+# Turing machine implemented in Java
+
+**English** · [Português (Brasil)](README.pt-BR.md)
 
 `Java 21` · `Maven` · `Theory of Computation`
 
@@ -6,7 +8,7 @@
 
 A small computational model built around a question: how much machinery is actually necessary to execute a program? Here there is no instruction set, stack pointer or arithmetic unit. There is a tape, a head and a finite set of rules.
 
-## 01 / A computation on paper
+## A computation on paper
 
 Consider adding one to the binary number 1011. Java could do this with a single arithmetic expression, but that would defeat the purpose of this project. Instead, the machine must discover the end of the number and propagate the carry by reading and replacing individual symbols.
 
@@ -52,7 +54,7 @@ The following trace is derived manually from those six rules.
 
 Notice that the machine never converts the input to an integer. It does not even need to know that the symbols represent a number.
 
-## 02 / From a mathematical rule to a Java operation
+## From a mathematical rule to a Java operation
 
 The conventional definition is a seven-tuple:
 
@@ -79,9 +81,13 @@ These are abbreviated declarations from [Engine.java](src/main/java/turing/Engin
 
 The diagram follows step 5 to step 6 of the binary increment trace. The highlighted cell moves from address 3 to address 2 after the write.
 
+The lookup is performed before any mutation. In `Machine.step(int choice)`, the selected rule is retrieved from the list returned by `choices()`. The previous symbols and movements are pushed onto the history stack before writing. Each tape is then written and moved; only after that loop does the machine assign the next state and increment its transition counter.
+
+The distinction matters when extending the engine: all symbols used to select a multi-tape rule must come from the configuration before any tape changes. Otherwise the rule could depend on the order in which tapes are processed.
+
 The formal alphabet is implicit in this version. The parser checks tape arity but does not enforce a separately declared alphabet.
 
-## 03 / Memory is not an array
+## Memory is not an array
 
 An array would impose an arbitrary tape size and require shifting or reallocating data when the head moves past its left boundary. The tape instead stores nonblank cells in a TreeMap indexed by signed long values.
 
@@ -104,9 +110,11 @@ For n stored cells, a tape lookup or write costs O(log n). With k tapes, the tap
 
 The engine records the previous state, overwritten symbols and movement directions. To undo an operation, it reverses the movements and restores the original symbols.
 
+For the illustrated carry transition, undo first moves the head from address 2 back to address 3, writes the saved symbol 1, restores the state carry and decrements the counter. A stationary move requires no head adjustment.
+
 This avoids storing a full copy of the tape for every deterministic step. The tradeoff is a journal whose size grows with the number of transitions.
 
-## 04 / When there is more than one possible rule
+## When there is more than one possible rule
 
 ```text
 Depth 0       initial configuration
@@ -122,7 +130,7 @@ The nondeterministic executor uses breadth-first search. Each branch receives it
 
 The cost is memory: the frontier may grow exponentially. A budget exhaustion is reported as LIMIT, not as proof that the input is rejected or that the machine will never halt.
 
-## 05 / Running the code
+## Running the code
 
 Requires JDK 21 and Maven.
 
