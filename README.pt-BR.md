@@ -1,6 +1,6 @@
 # Máquina de Turing em Java
 
-[English](README.md) · **Português (Brasil)**
+<p align="center"><a href="README.md"><img src="docs/lang-en-pt.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-pt.svg" alt="Português (Brasil)" width="160"></a></p>
 
 O projeto implementa um interpretador de máquinas de Turing. Em vez de escrever um método Java para cada algoritmo, definimos as regras da máquina em um arquivo de texto. O motor permanece o mesmo, independentemente do problema que a máquina deve resolver.
 
@@ -57,7 +57,7 @@ Em [Engine.java](src/main/java/turing/Engine.java), essa relação é representa
 
 O HashMap associa cada chave a uma lista de regras. Uma lista permite representar alternativas não determinísticas. Para várias fitas, a leitura é realizada antes das escritas, garantindo que a escolha da regra considere a configuração anterior completa.
 
-![Execução de uma transição](docs/transition-anatomy-pt.svg)
+![Execução de uma transição](docs/tape-transition-pt.svg)
 
 O diagrama representa a passagem da quinta para a sexta transição. A máquina está no estado carry, lê 1 no endereço 3, consulta a regra correspondente, escreve 0 e desloca o cabeçote ao endereço 2. O estado continua sendo carry porque a propagação ainda não terminou.
 
@@ -135,3 +135,9 @@ O motor interpreta tabelas configuráveis, mas ainda não implementa uma máquin
 A API REST, o debugger gráfico e os benchmarks ainda não estão disponíveis. Os testes JUnit foram escritos, mas sua execução ainda não foi verificada. Os exemplos desta documentação são deduções das regras, não capturas de uma execução real.
 
 O problema da parada não é resolvido por um limite de execução. LIMIT significa apenas que o orçamento fornecido foi atingido.
+
+## Estados de término e diagnóstico
+
+ACCEPTED e REJECTED são estados terminais definidos pela máquina. UNDEFINED significa que o par estado/símbolos não encontrou uma regra; não é necessariamente uma rejeição formal. LIMIT é devolvido pelo método run quando o orçamento acaba, sem transformar o estado interno RUNNING em um estado terminal. Isso permite continuar a execução em outra chamada.
+
+A busca não determinística utiliza outro orçamento: conta configurações retiradas da fila, não transições de um único ramo. Portanto, esses dois limites não devem ser comparados diretamente.
