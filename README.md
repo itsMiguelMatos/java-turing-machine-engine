@@ -1,6 +1,6 @@
 # Turing machine implemented in Java
 
-**English** · [Português (Brasil)](README.pt-BR.md)
+<p align="center"><a href="README.md"><img src="docs/lang-en-en.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-en.svg" alt="Português (Brasil)" width="160"></a></p>
 
 `Java 21` · `Maven` · `Theory of Computation`
 
@@ -77,7 +77,7 @@ record Rule(String next, List<Character> write, List<Move> moves) {}
 
 These are abbreviated declarations from [Engine.java](src/main/java/turing/Engine.java). A hash map associates each key with its possible rules. A list of rules rather than a single rule makes nondeterministic execution possible without changing the representation of a machine.
 
-![Anatomy of one transition](docs/transition-anatomy.svg)
+![Anatomy of one transition](docs/tape-transition-en.svg)
 
 The diagram follows step 5 to step 6 of the binary increment trace. The highlighted cell moves from address 3 to address 2 after the write.
 
@@ -161,3 +161,9 @@ The engine interprets configurable transition tables. It is not yet a universal 
 The JUnit suite is included; its execution has not yet been verified. The examples above are worked traces, not captured terminal output.
 
 A general halting detector is deliberately absent. An execution budget is a resource constraint, not a solution to the halting problem.
+
+## Interpreting termination and diagnostics
+
+ACCEPTED and REJECTED correspond to designated terminal states. UNDEFINED means the state and scanned symbols have no matching rule; it is distinct from formal rejection. LIMIT is returned by run when the budget is exhausted without changing the internal RUNNING status, so another call can resume execution.
+
+Nondeterministic search uses a different budget: configurations removed from the queue, rather than transitions along one branch. These two counters are not directly comparable.
