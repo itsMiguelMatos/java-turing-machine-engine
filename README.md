@@ -1,8 +1,148 @@
-# Java Turing Machine Engine
+# Turing Machine / Java
 
-A configurable computational engine for studying formal machines without hardcoding their transition tables into Java. The runtime uses a sparse, bidirectional tape and supports deterministic, multi-tape and bounded nondeterministic execution.
+`Java 21` · `Maven` · `Theory of Computation`
 
-## Build and execute
+> The program is the transition table. The Java code is the machine that executes it.
+
+A small computational model built around a question: how much machinery is actually necessary to execute a program? Here there is no instruction set, stack pointer or arithmetic unit. There is a tape, a head and a finite set of rules.
+
+## 01 / A computation on paper
+
+Consider adding one to the binary number 1011. Java could do this with a single arithmetic expression, but that would defeat the purpose of this project. Instead, the machine must discover the end of the number and propagate the carry by reading and replacing individual symbols.
+
+```text
+                     direction of scan
+                  ─────────────────────►
+
+ address     -1     0     1     2     3     4
+           ┌─────┬─────┬─────┬─────┬─────┬─────┐
+ tape      │  _  │  1  │  0  │  1  │  1  │  _  │
+           └─────┴─────┴─────┴─────┴─────┴─────┘
+                    ▲
+                 head = 0
+                 state = q0
+```
+
+The entire program lives in [increment.tm](examples/increment.tm):
+
+```text
+q0      0    q0      0    R
+q0      1    q0      1    R
+q0      _    carry   _    L
+carry   1    carry   0    L
+carry   0    accept  1    S
+carry   _    accept  1    S
+```
+
+Read each line from left to right: current state, scanned symbol, next state, replacement symbol and head movement.
+
+The following trace is derived manually from those six rules.
+
+| Step | State | Head | Tape (addresses 0–3) |
+| ---: | :--- | ---: | :---: |
+| 0 | q0 | 0 | 1011 |
+| 1 | q0 | 1 | 1011 |
+| 2 | q0 | 2 | 1011 |
+| 3 | q0 | 3 | 1011 |
+| 4 | q0 | 4 | 1011 |
+| 5 | carry | 3 | 1011 |
+| 6 | carry | 2 | 1010 |
+| 7 | carry | 1 | 1000 |
+| 8 | accept | 1 | 1100 |
+
+Notice that the machine never converts the input to an integer. It does not even need to know that the symbols represent a number.
+
+## 02 / From a mathematical rule to a Java operation
+
+The conventional definition is a seven-tuple:
+
+$$
+M=(Q,\Sigma,\Gamma,\delta,q_0,q_a,q_r)
+$$
+
+The interesting part for this implementation is the transition function:
+
+$$
+\delta(q,a)=(q',b,d)
+$$
+
+For multiple tapes, the single symbol and movement become vectors. The implementation uses two Java records to express that relationship directly.
+
+```java
+record Key(String state, List<Character> read) {}
+record Rule(String next, List<Character> write, List<Move> moves) {}
+```
+
+These are abbreviated declarations from [Engine.java](src/main/java/turing/Engine.java). A hash map associates each key with its possible rules. A list of rules rather than a single rule makes nondeterministic execution possible without changing the representation of a machine.
+
+```mermaid
+flowchart LR
+ subgraph Memory["Tape storage"]
+ T["TreeMap of nonblank cells"]
+ H["Head position: long"]
+ end
+ subgraph Control["Finite control"]
+ Q["Current state"]
+ D["Transition table"]
+ end
+ T -->|"Read at head"| K["Key: state + symbols"]
+ H --> K
+ Q --> K
+ K --> D
+ D -->|"Selected rule"| U["Write symbols / move heads"]
+ U --> T
+ U --> H
+ U --> Q
+ U --> J["Undo journal"]
+```
+
+The formal alphabet is implicit in this version. The parser checks tape arity but does not enforce a separately declared alphabet.
+
+## 03 / Memory is not an array
+
+An array would impose an arbitrary tape size and require shifting or reallocating data when the head moves past its left boundary. The tape instead stores nonblank cells in a TreeMap indexed by signed long values.
+
+```text
+Logical address space
+
+ ... -3   -2   -1    0    1    2    3 ...
+      _    A    _    1    0    _    B
+
+Physical entries
+
+ {-2: A, 0: 1, 1: 0, 3: B}
+```
+
+Reading an absent address returns a blank. Writing a blank removes the corresponding entry. Moving the head does not allocate a cell.
+
+For n stored cells, a tape lookup or write costs O(log n). With k tapes, the tape operations of a transition cost O(k log n), assuming comparable tape sizes. This excludes rendering, rule lookup and journal allocation. The address space is finite in practice because the head uses a Java long.
+
+### Reversing a transition
+
+The engine records the previous state, overwritten symbols and movement directions. To undo an operation, it reverses the movements and restores the original symbols.
+
+This avoids storing a full copy of the tape for every deterministic step. The tradeoff is a journal whose size grows with the number of transitions.
+
+## 04 / When there is more than one possible rule
+
+```mermaid
+flowchart TD
+ A["Initial configuration"] --> B["Rule 0"]
+ A --> C["Rule 1"]
+ B --> D["Configuration B"]
+ C --> E["Configuration C"]
+ D --> F["Reject"]
+ E --> G["Rule 0"]
+ E --> H["Rule 1"]
+ G --> I["Accept"]
+ H --> J["Further configurations"]
+```
+
+The nondeterministic executor uses breadth-first search. Each branch receives its own copy of the tapes, so a write in one branch cannot modify another. Breadth-first traversal can find an accepting configuration at finite depth, provided the expansion budget is sufficient.
+
+The cost is memory: the frontier may grow exponentially. A budget exhaustion is reported as LIMIT, not as proof that the input is rejected or that the machine will never halt.
+
+## 05 / Running the code
 
 Requires JDK 21 and Maven.
 
@@ -11,73 +151,25 @@ mvn clean verify
 java -jar target/engine.jar examples/increment.tm 1011 100
 ```
 
-Expected output: ACCEPTED, tape contents 1100.
+Expected result, derived from the trace above:
 
-## Formal model
-
-A deterministic machine is defined by M = (Q, Σ, Γ, δ, q₀, qₐ, qᵣ). The transition function δ(q,a) = (q',b,d) maps a state and scanned symbol to a new state, replacement symbol and head movement. For multiple tapes, the scanned symbols, writes and movements become vectors.
-
-The runtime uses an implicit alphabet derived from the supplied rules and input; it does not independently validate a declared alphabet.
-
-```mermaid
-flowchart TD
- A[Machine definition and input] --> B[Parse transition rules]
- B --> C[Validate tape arity]
- C --> D[Initialize sparse tapes and state]
- D --> E{Terminal state?}
- E -->|Yes| Z[Return result]
- E -->|No| F{Budget exhausted?}
- F -->|Yes| Y[Return LIMIT]
- F -->|No| G[Read symbol vector]
- G --> H[Lookup state and symbol vector]
- H --> I{Rule exists?}
- I -->|No| X[Return UNDEFINED]
- I -->|Yes| J[Save previous state and symbols]
- J --> K[Write symbols on all tapes]
- K --> L[Move each head]
- L --> M[Update state and transition count]
- M --> E
+```text
+ACCEPTED steps=8 state=accept
+tape 0: 1100 head=1
 ```
 
-## Binary increment: worked example
+The last argument is a transition budget. Append `search` to use nondeterministic exploration instead.
 
-The machine first scans to the rightmost blank, then propagates a carry toward the left. An encountered zero becomes one; an encountered one becomes zero and the carry continues. If the carry reaches the left blank, a new leading one is written.
+| File | Responsibility |
+| :--- | :--- |
+| [Engine.java](src/main/java/turing/Engine.java) | Tape, rules, machine state, reverse execution and branching |
+| [Main.java](src/main/java/turing/Main.java) | Definition parser and command-line entry point |
+| [EngineTest.java](src/test/java/turing/EngineTest.java) | Increment, undo, execution limits, branching and multiple tapes |
 
-| State | Read | Next | Write | Move |
-|---|---|---|---|---|
-| q0 | 0 | q0 | 0 | R |
-| q0 | 1 | q0 | 1 | R |
-| q0 | _ | carry | _ | L |
-| carry | 1 | carry | 0 | L |
-| carry | 0 | accept | 1 | S |
-| carry | _ | accept | 1 | S |
+## Notes on the current implementation
 
-The example 1011 becomes 1100 in eight transitions. The underscore represents the blank symbol.
+The engine interprets configurable transition tables. It is not yet a universal Turing machine encoded as a transition table on its own tape. There is no REST service, graphical debugger or measured performance benchmark in this revision.
 
-## Engineering decisions
+The JUnit suite is included; its execution has not yet been verified. The examples above are worked traces, not captured terminal output.
 
-| Component | Implementation | Rationale |
-|---|---|---|
-| Tape | TreeMap indexed by signed long | Sparse storage; blank cells consume no entries |
-| Transition table | HashMap keyed by state and read vector | Direct rule lookup |
-| Reverse execution | Stack of previous symbols, state and movements | Undo without copying the entire tape |
-| Nondeterministic search | Breadth-first queue of independent configurations | Explore finite accepting paths without committing to one branch |
-| Execution budget | Explicit transition or expansion limit | Bound execution without claiming to solve the halting problem |
-
-For k tapes and n stored cells per tape, one deterministic transition costs approximately O(k log n), excluding rendering and history allocation. Nondeterministic search can grow exponentially with depth. Tape indices are bounded by Java long, so this is a practical simulator rather than physically infinite storage.
-
-## Definition format
-
-Each rule is written as five whitespace-separated fields:
-
-```
-state read next write moves
-```
-
-Use L, R or S for left, right or stationary. For two tapes, a rule such as `q0 1_ accept 11 SR` reads one and blank, writes one on both tapes and moves the second head right. Multiple rules with the same key enable nondeterministic search; append `search` after the CLI budget to select it.
-
-## Verification and scope
-
-JUnit tests cover binary increment, reverse execution, bounded loops, branching and multiple tapes. Run Maven to verify locally. No measured benchmark results are claimed.
-
-This initial implementation provides a configurable interpreter, not a formally encoded universal Turing machine running on its own simulated tape. REST endpoints, a graphical debugger and JMH benchmarks are not included in this release.
+A general halting detector is deliberately absent. An execution budget is a resource constraint, not a solution to the halting problem.
