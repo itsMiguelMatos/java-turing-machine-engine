@@ -2,7 +2,9 @@
 
 <p align="center"><a href="README.md"><img src="docs/lang-en-en.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-en.svg" alt="Português (Brasil)" width="160"></a></p>
 
-`Java 21` · `Maven` · `Theory of Computation`
+`Java 21` · `Maven` · `Theory of Computation` · `v0.2.0`
+
+[![Java engine CI](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml)
 
 > The program is the transition table. The Java code is the machine that executes it.
 
@@ -81,7 +83,7 @@ These are abbreviated declarations from [Engine.java](src/main/java/turing/Engin
 
 The diagram follows step 5 to step 6 of the binary increment trace. The highlighted cell moves from address 3 to address 2 after the write.
 
-The lookup is performed before any mutation. In `Machine.step(int choice)`, the selected rule is retrieved from the list returned by `choices()`. The previous symbols and movements are pushed onto the history stack before writing. Each tape is then written and moved; only after that loop does the machine assign the next state and increment its transition counter.
+The lookup is performed before any mutation. In `Machine.step(int choice)`, the selected rule is retrieved from the list returned by `choices()`. When undo is enabled, the previous symbols and movements are pushed onto the history journal before writing. Each tape is then written and moved; only after that loop does the machine assign the next state and increment its transition counter.
 
 The distinction matters when extending the engine: all symbols used to select a multi-tape rule must come from the configuration before any tape changes. Otherwise the rule could depend on the order in which tapes are processed.
 
@@ -112,7 +114,7 @@ The engine records the previous state, overwritten symbols and movement directio
 
 For the illustrated carry transition, undo first moves the head from address 2 back to address 3, writes the saved symbol 1, restores the state carry and decrements the counter. A stationary move requires no head adjustment.
 
-This avoids storing a full copy of the tape for every deterministic step. The tradeoff is a journal whose size grows with the number of transitions.
+This avoids storing a full copy of the tape for every deterministic step. The journal can be bounded to the latest N transitions, or disabled for long continuous runs. The default Java constructor retains the historical unlimited journal.
 
 ## When there is more than one possible rule
 
@@ -126,9 +128,9 @@ Depth 2         reject   accept  pending
 
 The queue expands configurations in increasing depth, rather than following a single branch indefinitely.
 
-The nondeterministic executor uses breadth-first search. Each branch receives its own copy of the tapes, so a write in one branch cannot modify another. Breadth-first traversal can find an accepting configuration at finite depth, provided the expansion budget is sufficient.
+The nondeterministic executor uses breadth-first search. Each branch uses immutable snapshots. Unchanged cell maps are shared; writes create a new map. Exact configuration deduplication and cached content hashes avoid repeated expansion without confusing convergent branches with cycles. Breadth-first traversal returns a shortest accepting path if the budgets suffice.
 
-The cost is memory: the frontier may grow exponentially. A budget exhaustion is reported as LIMIT, not as proof that the input is rejected or that the machine will never halt.
+The cost is memory: the frontier may grow exponentially. Separate expansion and discovery budgets constrain the number of processed and stored configurations respectively. A complete graph is checked for real directed cycles using Kahn’s algorithm. The accepted witness is replayable and reversible, not just a final tape snapshot.
 
 ## Running the code
 
@@ -139,26 +141,78 @@ mvn clean verify
 java -jar target/engine.jar examples/increment.tm 1011 100
 ```
 
-Expected result, derived from the trace above:
+Verified result:
 
 ```text
 ACCEPTED steps=8 state=accept
 tape 0: 1100 head=1
 ```
 
-The last argument is a transition budget. Append `search` to use nondeterministic exploration instead.
+The last argument is a transition budget. Additional commands are available:
+
+```sh
+# Inspect every executed transition.
+java -jar target/engine.jar examples/increment.tm 1011 100 trace
+
+# Explore branches: up to 100 expansions and 500 discovered configurations.
+java -jar target/engine.jar examples/branching.tm "" 100 search 500
+
+# Static diagnostics, without executing a machine.
+java -jar target/engine.jar analyze examples/palindrome.tm
+```
+
+| Example | Purpose | Input |
+| :--- | :--- | :--- |
+| [increment.tm](examples/increment.tm) | Binary increment | `1011` → `1100` |
+| [copy.tm](examples/copy.tm) | Copy to a second tape | `101` |
+| [palindrome.tm](examples/palindrome.tm) | Recognize binary palindromes | `1001` |
+| [branching.tm](examples/branching.tm) | An accepting path alongside a cycle | empty |
+| [convergence.tm](examples/convergence.tm) | Branch convergence without a cycle | empty |
+| [loop.tm](examples/loop.tm) | A genuine exact-configuration cycle | empty |
+
+### Library API
+
+```java
+var definition = ProgramParser.parse(Files.readAllLines(Path.of("examples/increment.tm")));
+var machine = new Engine.Machine(definition, "1011", 32); // retain 32 undo entries
+machine.step(0);
+machine.lastTransition().ifPresent(System.out::println);
+machine.undo();
+machine.run(100);
+System.out.println(machine.tape(0).contents());
+
+var report = Engine.search(definition, "1011", new Engine.SearchOptions(100, 500));
+System.out.println(report.reason());
+System.out.println(report.path());
+```
+
+### Verification and performance
+
+Run `mvn clean verify` for the JUnit suite, including the expanded regression harness. On a JDK 21 installation without Maven, run `bash scripts/verify.sh` (Linux, macOS or Git Bash). It compiles the engine with strict warnings and executes deterministic, randomized and exhaustive regressions. The standalone suite passed 2,807 checks in the development environment; Maven/JUnit execution is delegated to the CI workflow.
+
+For a reproducible local smoke benchmark after Maven compilation:
+
+```sh
+java -cp "target/classes:target/test-classes" turing.EngineBenchmark 100000
+```
+
+On Windows use a semicolon rather than a colon in the classpath. The harness warms up each workload and reports the median of five timed samples; it is not a JMH benchmark or a cross-machine speed guarantee.
 
 | File | Responsibility |
 | :--- | :--- |
 | [Engine.java](src/main/java/turing/Engine.java) | Tape, rules, machine state, reverse execution and branching |
-| [Main.java](src/main/java/turing/Main.java) | Definition parser and command-line entry point |
-| [EngineTest.java](src/test/java/turing/EngineTest.java) | Increment, undo, execution limits, branching and multiple tapes |
+| [ConfigurationSearch.java](src/main/java/turing/ConfigurationSearch.java) | Canonical configuration graph, BFS, exact cycle check, witness replay |
+| [ProgramParser.java](src/main/java/turing/ProgramParser.java) | Source-aware .tm parser |
+| [ProgramAnalysis.java](src/main/java/turing/ProgramAnalysis.java) | Structural state-graph diagnostics |
+| [Main.java](src/main/java/turing/Main.java) | Command-line entry point |
+| [RegressionSuite.java](src/test/java/turing/RegressionSuite.java) | Dependency-free regression checks |
+| [EngineBenchmark.java](src/test/java/turing/EngineBenchmark.java) | Reproducible smoke benchmark |
+
+See [engine internals](docs/ENGINE.md) for implementation details, complexity, guarantees and limitations.
 
 ## Notes on the current implementation
 
-The engine interprets configurable transition tables. It is not yet a universal Turing machine encoded as a transition table on its own tape. There is no REST service, graphical debugger or measured performance benchmark in this revision.
-
-The JUnit suite is included; its execution has not yet been verified. The examples above are worked traces, not captured terminal output.
+The engine interprets configurable transition tables. It is not yet a universal Turing machine encoded as a transition table on its own tape. There is no REST service or graphical debugger; the trace command and library API provide terminal-based debugging. The included benchmark reports local timings without claiming universal performance gains.
 
 A general halting detector is deliberately absent. An execution budget is a resource constraint, not a solution to the halting problem.
 
@@ -166,4 +220,6 @@ A general halting detector is deliberately absent. An execution budget is a reso
 
 ACCEPTED and REJECTED correspond to designated terminal states. UNDEFINED means the state and scanned symbols have no matching rule; it is distinct from formal rejection. LIMIT is returned by run when the budget is exhausted without changing the internal RUNNING status, so another call can resume execution.
 
-Nondeterministic search uses a different budget: configurations removed from the queue, rather than transitions along one branch. These two counters are not directly comparable.
+Nondeterministic search counts configurations removed from the queue and reports separately how many configurations were discovered and the peak frontier. The legacy Java search overload retains the expansion-only budget; the detailed overload accepts both bounds. The CLI defaults the discovery bound to max(1024, 4 × expansion limit), capped at Integer.MAX_VALUE.
+
+A repeated configuration is not itself a proof of a cycle. Fully explored acyclic graphs without acceptance return REJECTED / EXHAUSTED; fully explored graphs with a cycle return LIMIT / REACHABLE_CYCLE. A truncated search returns a resource-limit reason instead. Undefined branches count as nonaccepting dead ends. The discovery limit bounds configurations, **not bytes of heap**.

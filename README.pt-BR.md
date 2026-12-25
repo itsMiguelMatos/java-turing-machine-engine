@@ -2,6 +2,10 @@
 
 <p align="center"><a href="README.md"><img src="docs/lang-en-pt.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-pt.svg" alt="Português (Brasil)" width="160"></a></p>
 
+`Java 21` · `Maven` · `Teoria da Computação` · `v0.2.0`
+
+[![Java engine CI](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml)
+
 O projeto implementa um interpretador de máquinas de Turing. Em vez de escrever um método Java para cada algoritmo, definimos as regras da máquina em um arquivo de texto. O motor permanece o mesmo, independentemente do problema que a máquina deve resolver.
 
 ## O que acontece durante uma computação?
@@ -61,7 +65,7 @@ O HashMap associa cada chave a uma lista de regras. Uma lista permite representa
 
 O diagrama representa a passagem da quinta para a sexta transição. A máquina está no estado carry, lê 1 no endereço 3, consulta a regra correspondente, escreve 0 e desloca o cabeçote ao endereço 2. O estado continua sendo carry porque a propagação ainda não terminou.
 
-O método Machine.step registra os símbolos anteriores e os movimentos antes de modificar a fita. Após escrever e mover todos os cabeçotes, atualiza o estado e o contador.
+O método Machine.step, quando o histórico está habilitado, registra os símbolos anteriores e os movimentos antes de modificar a fita. Após escrever e mover todos os cabeçotes, atualiza o estado e o contador.
 
 ## Por que a fita não é um array?
 
@@ -86,7 +90,7 @@ O espaço de endereçamento é finito na implementação, pois long possui limit
 
 O histórico guarda o estado anterior, os símbolos sobrescritos e as direções de movimento. Para desfazer a transição ilustrada, o cabeçote retorna do endereço 2 ao endereço 3, restaura o símbolo 1 e recupera o estado carry.
 
-Assim, cada transição determinística armazena apenas os dados necessários para sua reversão. O custo é o crescimento do histórico conforme o número de operações executadas.
+Assim, cada transição determinística armazena apenas os dados necessários para sua reversão. O histórico padrão cresce conforme as operações executadas, mas agora pode ser limitado aos N passos mais recentes ou desativado em execuções longas.
 
 ## Execução não determinística
 
@@ -100,9 +104,9 @@ Configuração inicial
    rejeição  aceita  pendente
 ```
 
-Cada ramo recebe uma cópia independente das fitas. Uma escrita no ramo A não altera a memória do ramo B. A busca em largura permite encontrar um caminho de aceitação de profundidade finita quando o orçamento de expansão é suficiente.
+Cada ramo usa snapshots imutáveis. Mapas de células não modificados são compartilhados, e escritas geram novos mapas. A deduplicação considera o estado, as posições de todos os cabeçotes e o conteúdo exato das fitas. A busca em largura encontra um caminho de aceitação mais curto quando os orçamentos são suficientes.
 
-O problema é o crescimento da fronteira: com b alternativas por configuração e profundidade d, o número de configurações pode crescer na ordem de O(b^d). O limite de expansão evita uma busca ilimitada, mas não demonstra que a máquina nunca terminará.
+O problema é o crescimento da fronteira: com b alternativas por configuração e profundidade d, o número de configurações pode crescer na ordem de O(b^d). Os limites de expansão e de descoberta restringem separadamente as configurações processadas e armazenadas. Ao esgotar completamente o grafo, o algoritmo de Kahn distingue ciclos reais de convergências de ramos. O caminho de aceitação é reconstruído e pode ser desfeito passo a passo.
 
 ## Compilação e execução
 
@@ -113,26 +117,83 @@ mvn clean verify
 java -jar target/engine.jar examples/increment.tm 1011 100
 ```
 
-Resultado esperado, deduzido da tabela de execução:
+Resultado verificado:
 
 ```text
 ACCEPTED steps=8 state=accept
 tape 0: 1100 head=1
 ```
 
-O último argumento limita a quantidade de transições. Acrescente search para selecionar a busca não determinística.
+O último argumento limita a quantidade de transições. Também é possível:
+
+```sh
+# Visualizar cada transição.
+java -jar target/engine.jar examples/increment.tm 1011 100 trace
+
+# Explorar até 100 configurações, armazenando até 500.
+java -jar target/engine.jar examples/branching.tm "" 100 search 500
+
+# Analisar a estrutura da máquina sem executá-la.
+java -jar target/engine.jar analyze examples/palindrome.tm
+```
+
+| Exemplo | Finalidade | Entrada |
+| :--- | :--- | :--- |
+| [increment.tm](examples/increment.tm) | Incremento binário | `1011` → `1100` |
+| [copy.tm](examples/copy.tm) | Cópia em duas fitas | `101` |
+| [palindrome.tm](examples/palindrome.tm) | Reconhecimento de palíndromos binários | `1001` |
+| [branching.tm](examples/branching.tm) | Aceitação apesar de um ramo cíclico | vazia |
+| [convergence.tm](examples/convergence.tm) | Ramos que convergem sem ciclo | vazia |
+| [loop.tm](examples/loop.tm) | Ciclo real de configurações | vazia |
+
+### Uso como biblioteca
+
+```java
+var definition = ProgramParser.parse(Files.readAllLines(Path.of("examples/increment.tm")));
+var machine = new Engine.Machine(definition, "1011", 32); // histórico de 32 passos
+machine.step(0);
+machine.lastTransition().ifPresent(System.out::println);
+machine.undo();
+machine.run(100);
+System.out.println(machine.tape(0).contents());
+
+var report = Engine.search(definition, "1011", new Engine.SearchOptions(100, 500));
+System.out.println(report.reason());
+System.out.println(report.path());
+```
+
+### Testes e desempenho
+
+O comando `mvn clean verify` executa o JUnit, incluindo a suíte ampliada de regressão.
+Sem Maven, em um JDK 21, use `bash scripts/verify.sh` (Linux, macOS ou Git Bash).
+O script compila o motor com avisos estritos e executa verificações determinísticas,
+aleatórias e exaustivas. A suíte independente passou por 2.807 verificações no ambiente de desenvolvimento; a execução Maven/JUnit fica a cargo do CI.
+
+Após compilar com Maven, execute o benchmark local:
+
+```sh
+java -cp "target/classes:target/test-classes" turing.EngineBenchmark 100000
+```
+
+No Windows, substitua os dois-pontos por ponto e vírgula no classpath. O benchmark aquece cada carga de trabalho e apresenta a mediana de cinco amostras. Não substitui o JMH nem promete o mesmo desempenho em todos os ambientes.
 
 | Arquivo | Responsabilidade |
 | :--- | :--- |
 | [Engine.java](src/main/java/turing/Engine.java) | Fita, transições, estados, reversão e busca |
-| [Main.java](src/main/java/turing/Main.java) | Parser e interface de linha de comando |
-| [EngineTest.java](src/test/java/turing/EngineTest.java) | Testes de incremento, reversão, limites, ramificação e múltiplas fitas |
+| [ConfigurationSearch.java](src/main/java/turing/ConfigurationSearch.java) | Grafo de configurações, BFS, ciclos e reconstrução |
+| [ProgramParser.java](src/main/java/turing/ProgramParser.java) | Parser com diagnóstico por linha |
+| [ProgramAnalysis.java](src/main/java/turing/ProgramAnalysis.java) | Análise estrutural da máquina |
+| [Main.java](src/main/java/turing/Main.java) | Interface de linha de comando |
+| [RegressionSuite.java](src/test/java/turing/RegressionSuite.java) | Verificações independentes de Maven |
+| [EngineBenchmark.java](src/test/java/turing/EngineBenchmark.java) | Benchmark reproduzível de exploração |
+
+Veja a [documentação técnica](docs/ENGINE.md) (em inglês) para detalhes de arquitetura, complexidade e garantias.
 
 ## Limitações da versão atual
 
 O motor interpreta tabelas configuráveis, mas ainda não implementa uma máquina universal formalmente codificada em sua própria fita. O alfabeto é implícito; o parser valida a quantidade de símbolos por fita, não um alfabeto declarado separadamente.
 
-A API REST, o debugger gráfico e os benchmarks ainda não estão disponíveis. Os testes JUnit foram escritos, mas sua execução ainda não foi verificada. Os exemplos desta documentação são deduções das regras, não capturas de uma execução real.
+A API REST e o debugger gráfico não estão disponíveis; o comando trace e a API Java permitem depuração no terminal. O benchmark local mede cargas específicas, sem afirmar ganhos universais de desempenho.
 
 O problema da parada não é resolvido por um limite de execução. LIMIT significa apenas que o orçamento fornecido foi atingido.
 
@@ -140,4 +201,6 @@ O problema da parada não é resolvido por um limite de execução. LIMIT signif
 
 ACCEPTED e REJECTED são estados terminais definidos pela máquina. UNDEFINED significa que o par estado/símbolos não encontrou uma regra; não é necessariamente uma rejeição formal. LIMIT é devolvido pelo método run quando o orçamento acaba, sem transformar o estado interno RUNNING em um estado terminal. Isso permite continuar a execução em outra chamada.
 
-A busca não determinística utiliza outro orçamento: conta configurações retiradas da fila, não transições de um único ramo. Portanto, esses dois limites não devem ser comparados diretamente.
+A busca não determinística conta configurações retiradas da fila e informa separadamente configurações descobertas e o tamanho máximo da fronteira. A API Java anterior mantém o orçamento de expansão; a nova sobrecarga recebe os dois limites. No terminal, o limite padrão de descoberta é max(1024, 4 × limite de expansão), limitado ao Integer.MAX_VALUE.
+
+Configuração repetida não é, por si só, comprovante de ciclo. Grafos acíclicos completamente explorados e sem aceitação retornam REJECTED / EXHAUSTED. Grafos completos com ciclo retornam LIMIT / REACHABLE_CYCLE. Buscas truncadas informam limites de recursos. Ramos sem regra são becos sem saída não aceitantes. O limite de descoberta restringe configurações, **não bytes de memória**.

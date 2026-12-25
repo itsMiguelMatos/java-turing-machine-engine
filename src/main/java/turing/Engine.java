@@ -1,40 +1,294 @@
 package turing;
+
 import java.util.*;
+
+/** Public simulation API. Definitions are immutable; machine instances are not thread-safe. */
 public final class Engine {
- public enum Move { L,R,S }
- public enum Status { RUNNING, ACCEPTED, REJECTED, UNDEFINED, LIMIT }
- public record Key(String state,List<Character> read) { public Key { read=List.copyOf(read); } }
- public record Rule(String next,List<Character> write,List<Move> moves) { public Rule { write=List.copyOf(write); moves=List.copyOf(moves); } }
- public record Definition(int tapes,String start,String accept,String reject,Map<Key,List<Rule>> rules) {
- public Definition { if(tapes<1 || Set.of(start,accept,reject).size()!=3) throw new IllegalArgumentException(); var copy=new HashMap<Key,List<Rule>>(); rules.forEach((k,v)->{if(k.read().size()!=tapes) throw new IllegalArgumentException("read arity"); for(var r:v) if(r.write().size()!=tapes||r.moves().size()!=tapes) throw new IllegalArgumentException("rule arity"); copy.put(k,List.copyOf(v));}); rules=Map.copyOf(copy); }
- }
- public static final class Tape {
- private final NavigableMap<Long,Character> cells=new TreeMap<>(); private long head;
- public char read(){return cells.getOrDefault(head,'_');}
- public long head(){return head;}
- public void write(char c){if(c=='_')cells.remove(head);else cells.put(head,c);}
- public void move(Move m){head=Math.addExact(head,m==Move.L?-1:m==Move.R?1:0);}
- public String window(long start,int length){if(length<0||length>1000000)throw new IllegalArgumentException("Invalid window length");if(length>0)Math.addExact(start,length-1L);var b=new StringBuilder(length);for(int i=0;i<length;i++)b.append(cells.getOrDefault(start+i,'_'));return b.toString();}
- public Tape copy(){var t=new Tape();t.cells.putAll(cells);t.head=head;return t;}
- public Map<Long,Character> cells(){return Map.copyOf(cells);}
- public String contents(){if(cells.isEmpty())return ""; if(java.math.BigInteger.valueOf(cells.lastKey()).subtract(java.math.BigInteger.valueOf(cells.firstKey())).compareTo(java.math.BigInteger.valueOf(999999))>0)throw new IllegalStateException("Tape span exceeds rendering limit");var b=new StringBuilder();for(long i=cells.firstKey();;i++){b.append(cells.getOrDefault(i,'_'));if(i==cells.lastKey())break;}return b.toString();}
- }
- public static final class Machine {
- private final Definition def; private List<Tape> tapes; private String state; private long steps; private Status status=Status.RUNNING;
- private record Undo(String state,Status status,List<Character> old,List<Move> moves){}
- private final Deque<Undo> history=new ArrayDeque<>();
- public Machine(Definition d,String input){def=d;state=d.start();tapes=new ArrayList<>();for(int i=0;i<d.tapes();i++)tapes.add(new Tape());var t=tapes.get(0);for(char c:input.toCharArray()){t.write(c);t.move(Move.R);}t.head=0;}
- public String state(){return state;} public long steps(){return steps;} public Status status(){return status;} public Tape tape(int i){return tapes.get(i).copy();}
- private List<Character> read(){return tapes.stream().map(Tape::read).toList();}
- public List<Rule> choices(){return status==Status.RUNNING?def.rules().getOrDefault(new Key(state,read()),List.of()):List.of();}
- public Status step(int choice){if(status!=Status.RUNNING)return status;var rules=choices();if(rules.isEmpty()){status=Status.UNDEFINED;return status;}var r=rules.get(choice);Math.incrementExact(steps);for(int i=0;i<tapes.size();i++){var move=r.moves().get(i);Math.addExact(tapes.get(i).head(),move==Move.L?-1:move==Move.R?1:0);}history.push(new Undo(state,status,read(),r.moves()));for(int i=0;i<tapes.size();i++){tapes.get(i).write(r.write().get(i));tapes.get(i).move(r.moves().get(i));}state=r.next();steps++;status=state.equals(def.accept())?Status.ACCEPTED:state.equals(def.reject())?Status.REJECTED:Status.RUNNING;return status;}
- public boolean undo(){if(status==Status.UNDEFINED){status=Status.RUNNING;return true;}if(history.isEmpty())return false;var u=history.pop();for(int i=0;i<tapes.size();i++){var m=u.moves().get(i);tapes.get(i).move(m==Move.L?Move.R:m==Move.R?Move.L:Move.S);tapes.get(i).write(u.old().get(i));}state=u.state();status=u.status();steps--;return true;}
- public Status run(long limit){if(limit<0)throw new IllegalArgumentException();for(long i=0;i<limit&&status==Status.RUNNING;i++){if(choices().size()>1)throw new IllegalStateException("Use search for nondeterminism");step(0);}return status==Status.RUNNING?Status.LIMIT:status;}
- private Machine fork(){var m=new Machine(def,"");m.state=state;m.steps=steps;m.status=status;m.tapes=tapes.stream().map(Tape::copy).toList();return m;}
- }
- private record TapeState(long head,Map<Long,Character> cells){}
- private record Configuration(String state,List<TapeState> tapes){}
- private static Configuration configuration(Machine m){return new Configuration(m.state(),m.tapes.stream().map(t->new TapeState(t.head(),t.cells())).toList());}
- public record SearchResult(Status status,long expanded,Machine witness){}
- public static SearchResult search(Definition d,String input,int budget){if(budget<1)throw new IllegalArgumentException();var queue=new ArrayDeque<Machine>();var initial=new Machine(d,input);queue.add(initial);var visited=new HashSet<Configuration>();visited.add(configuration(initial));long expanded=0;boolean cycle=false;while(!queue.isEmpty()&&expanded<budget){var m=queue.remove();expanded++;if(m.status()==Status.ACCEPTED)return new SearchResult(Status.ACCEPTED,expanded,m);var choices=m.choices();for(int i=0;i<choices.size();i++){var child=m.fork();child.step(i);if(visited.add(configuration(child)))queue.add(child);else cycle=true;}}return new SearchResult(queue.isEmpty()&&!cycle?Status.REJECTED:Status.LIMIT,expanded,null);}
+    private Engine() {}
+
+    public static final char BLANK = '_';
+    public enum Move {
+        L(-1), R(1), S(0);
+        private final int delta;
+        Move(int delta) { this.delta = delta; }
+        long apply(long position) { return Math.addExact(position, delta); }
+        Move reverse() { return this == L ? R : this == R ? L : S; }
+    }
+    public enum Status { RUNNING, ACCEPTED, REJECTED, UNDEFINED, LIMIT }
+
+    public record Key(String state, List<Character> read) {
+        public Key {
+            requireState(state);
+            read = List.copyOf(read);
+        }
+    }
+
+    public record Rule(String next, List<Character> write, List<Move> moves) {
+        public Rule {
+            requireState(next);
+            write = List.copyOf(write);
+            moves = List.copyOf(moves);
+        }
+    }
+
+    static void requireState(String state) {
+        if (state == null || state.isBlank()) {
+            throw new IllegalArgumentException("State names must not be blank");
+        }
+    }
+
+    public record Definition(int tapes, String start, String accept, String reject,
+                             Map<Key, List<Rule>> rules) {
+        public Definition {
+            if (tapes < 1) throw new IllegalArgumentException("At least one tape is required");
+            requireState(start);
+            requireState(accept);
+            requireState(reject);
+            if (new HashSet<>(List.of(start, accept, reject)).size() != 3) {
+                throw new IllegalArgumentException("Start, accept and reject must be distinct");
+            }
+            var copy = new HashMap<Key, List<Rule>>();
+            rules.forEach((key, alternatives) -> {
+                if (key.read().size() != tapes) throw new IllegalArgumentException("Read arity");
+                if (alternatives.isEmpty()) throw new IllegalArgumentException("Empty rule list");
+                for (var rule : alternatives) {
+                    if (rule.write().size() != tapes || rule.moves().size() != tapes) {
+                        throw new IllegalArgumentException("Rule arity");
+                    }
+                }
+                copy.put(key, List.copyOf(alternatives));
+            });
+            rules = Map.copyOf(copy);
+        }
+
+        public boolean deterministic() {
+            return rules.values().stream().allMatch(r -> r.size() == 1);
+        }
+
+        Status statusOf(String state) {
+            return state.equals(accept) ? Status.ACCEPTED
+                    : state.equals(reject) ? Status.REJECTED : Status.RUNNING;
+        }
+    }
+
+    /** Sparse, bidirectional tape. Blank cells do not occupy storage. */
+    public static final class Tape {
+        private static final int MAX_RENDER = 1_000_000;
+        private final NavigableMap<Long, Character> cells = new TreeMap<>();
+        private long head;
+
+        public char read() { return cells.getOrDefault(head, BLANK); }
+        public long head() { return head; }
+        public int nonBlankCells() { return cells.size(); }
+
+        public void write(char symbol) {
+            if (symbol == BLANK) cells.remove(head);
+            else cells.put(head, symbol);
+        }
+
+        public void move(Move move) { head = move.apply(head); }
+
+        /** Render using a single ordered traversal instead of a tree lookup per cell. */
+        public String window(long start, int length) {
+            if (length < 0 || length > MAX_RENDER) {
+                throw new IllegalArgumentException("Invalid window length");
+            }
+            if (length == 0) return "";
+            long last = Math.addExact(start, length - 1L);
+            char[] result = new char[length];
+            Arrays.fill(result, BLANK);
+            cells.subMap(start, true, last, true).forEach((address, symbol) ->
+                    result[(int) (address - start)] = symbol);
+            return new String(result);
+        }
+
+        public Tape copy() {
+            var copy = new Tape();
+            copy.cells.putAll(cells);
+            copy.head = head;
+            return copy;
+        }
+
+        public Map<Long, Character> cells() { return Map.copyOf(cells); }
+
+        public String contents() {
+            if (cells.isEmpty()) return "";
+            long span;
+            try {
+                span = Math.subtractExact(cells.lastKey(), cells.firstKey());
+            } catch (ArithmeticException e) {
+                throw new IllegalStateException("Tape span exceeds rendering limit", e);
+            }
+            if (span >= MAX_RENDER) throw new IllegalStateException("Tape span exceeds rendering limit");
+            return window(cells.firstKey(), (int) span + 1);
+        }
+    }
+
+    /** Immutable view of a single completed transition. */
+    public record Transition(long step, String from, String to, int choice,
+                             List<Character> read, List<Character> write, List<Move> moves,
+                             List<Long> headsBefore, List<Long> headsAfter, Status status) {
+        public Transition {
+            read = List.copyOf(read);
+            write = List.copyOf(write);
+            moves = List.copyOf(moves);
+            headsBefore = List.copyOf(headsBefore);
+            headsAfter = List.copyOf(headsAfter);
+        }
+    }
+
+    public static final class Machine {
+        private final Definition def;
+        private final List<Tape> tapes;
+        private final int historyCapacity;
+        private String state;
+        private long steps;
+        private Status status = Status.RUNNING;
+        private Transition lastTransition;
+        private record Undo(String state, List<Character> old, List<Move> moves) {}
+        private final Deque<Undo> history = new ArrayDeque<>();
+
+        /** Legacy behavior: retain all reversible transitions. */
+        public Machine(Definition definition, String input) {
+            this(definition, input, Integer.MAX_VALUE);
+        }
+
+        /** A capacity of zero disables the undo journal; oldest entries are evicted first. */
+        public Machine(Definition definition, String input, int historyCapacity) {
+            def = Objects.requireNonNull(definition);
+            Objects.requireNonNull(input);
+            if (historyCapacity < 0) throw new IllegalArgumentException("Negative history capacity");
+            this.historyCapacity = historyCapacity;
+            state = def.start();
+            tapes = new ArrayList<>(def.tapes());
+            for (int i = 0; i < def.tapes(); i++) tapes.add(new Tape());
+            Tape first = tapes.getFirst();
+            for (int i = 0; i < input.length(); i++) {
+                first.write(input.charAt(i));
+                first.move(Move.R);
+            }
+            first.head = 0;
+        }
+
+        public String state() { return state; }
+        public long steps() { return steps; }
+        public Status status() { return status; }
+        public Tape tape(int index) { return tapes.get(index).copy(); }
+        public int undoDepth() { return history.size(); }
+        public Optional<Transition> lastTransition() { return Optional.ofNullable(lastTransition); }
+
+        private List<Character> read() {
+            var symbols = new ArrayList<Character>(tapes.size());
+            for (var tape : tapes) symbols.add(tape.read());
+            return symbols;
+        }
+
+        private List<Rule> choices(List<Character> symbols) {
+            return def.rules().getOrDefault(new Key(state, symbols), List.of());
+        }
+
+        public List<Rule> choices() {
+            return status == Status.RUNNING ? choices(read()) : List.of();
+        }
+
+        public Status step(int choice) {
+            if (status != Status.RUNNING) return status;
+            var read = read();
+            return apply(read, choices(read), choice, true);
+        }
+
+        private Status apply(List<Character> read, List<Rule> choices, int choice, boolean trace) {
+            if (choices.isEmpty()) {
+                status = Status.UNDEFINED;
+                lastTransition = null;
+                return status;
+            }
+            // Validate every movement and the counter before mutating any tape or the journal.
+            var rule = choices.get(choice);
+            long nextStep = Math.incrementExact(steps);
+            for (int i = 0; i < tapes.size(); i++) rule.moves().get(i).apply(tapes.get(i).head);
+            String previousState = state;
+            List<Long> before = trace ? heads() : List.of();
+            if (historyCapacity > 0) {
+                if (history.size() == historyCapacity) history.removeFirst();
+                history.addLast(new Undo(state, List.copyOf(read), rule.moves()));
+            }
+            for (int i = 0; i < tapes.size(); i++) {
+                var tape = tapes.get(i);
+                if (!read.get(i).equals(rule.write().get(i))) tape.write(rule.write().get(i));
+                tape.move(rule.moves().get(i));
+            }
+            state = rule.next();
+            steps = nextStep;
+            status = def.statusOf(state);
+            lastTransition = trace ? new Transition(steps, previousState, state, choice, read,
+                    rule.write(), rule.moves(), before, heads(), status) : null;
+            return status;
+        }
+
+        private List<Long> heads() {
+            return tapes.stream().map(Tape::head).toList();
+        }
+
+        public boolean undo() {
+            if (status == Status.UNDEFINED) {
+                status = Status.RUNNING;
+                lastTransition = null;
+                return true;
+            }
+            if (history.isEmpty()) return false;
+            var previous = history.removeLast();
+            for (int i = 0; i < tapes.size(); i++) {
+                var tape = tapes.get(i);
+                tape.move(previous.moves().get(i).reverse());
+                tape.write(previous.old().get(i));
+            }
+            state = previous.state();
+            status = Status.RUNNING;
+            steps--;
+            lastTransition = null;
+            return true;
+        }
+
+        /** LIMIT is a resumable outcome, never a permanent machine state. */
+        public Status run(long limit) {
+            if (limit < 0) throw new IllegalArgumentException("Negative transition limit");
+            for (long i = 0; i < limit && status == Status.RUNNING; i++) {
+                var read = read();
+                var choices = choices(read);
+                if (choices.size() > 1) throw new IllegalStateException("Use search for nondeterminism");
+                // Skip per-step debug records in continuous execution.
+                apply(read, choices, 0, false);
+            }
+            return status == Status.RUNNING ? Status.LIMIT : status;
+        }
+    }
+
+    public record SearchResult(Status status, long expanded, Machine witness) {}
+
+    public record SearchOptions(int maxExpanded, int maxDiscovered) {
+        public SearchOptions {
+            if (maxExpanded < 1 || maxDiscovered < 1) {
+                throw new IllegalArgumentException("Search limits must be positive");
+            }
+        }
+    }
+
+    public enum StopReason { ACCEPTING_PATH, EXHAUSTED, REACHABLE_CYCLE, EXPANSION_LIMIT, DISCOVERY_LIMIT }
+
+    public record SearchReport(Status status, StopReason reason, long expanded, int discovered,
+                               int peakFrontier, List<Integer> path, Machine witness) {
+        public SearchReport { path = List.copyOf(path); }
+    }
+
+    /** Compatibility entry point; the budget counts configurations dequeued. */
+    public static SearchResult search(Definition definition, String input, int budget) {
+        var report = search(definition, input, new SearchOptions(budget, Integer.MAX_VALUE));
+        return new SearchResult(report.status(), report.expanded(), report.witness());
+    }
+
+    /** Bounded exact-configuration breadth-first exploration. */
+    public static SearchReport search(Definition definition, String input, SearchOptions options) {
+        return ConfigurationSearch.search(definition, input, options);
+    }
 }
