@@ -284,6 +284,43 @@ public final class Engine {
             }
             return status == Status.RUNNING ? Status.LIMIT : status;
         }
+
+        /**
+         * Run with both a transition budget and an exact occupied-cell ceiling.
+         * A rejected write never changes state, tape, step count or undo history.
+         * The ceiling covers all tapes, including the initial input; it is not a heap byte limit.
+         */
+        public RunReport runBounded(RunOptions options) {
+            Objects.requireNonNull(options);
+            long occupied = 0;
+            for (var tape : tapes) occupied += tape.nonBlankCells();
+            long executed = 0;
+            while (status == Status.RUNNING) {
+                if (occupied > options.maxNonBlankCells())
+                    return new RunReport(Status.LIMIT, RunStopReason.CELL_LIMIT, executed, occupied);
+                if (executed >= options.maxTransitions())
+                    return new RunReport(Status.LIMIT, RunStopReason.TRANSITION_LIMIT, executed, occupied);
+                var read = read();
+                var alternatives = choices(read);
+                if (alternatives.size() > 1) throw new IllegalStateException("Use search for nondeterminism");
+                if (alternatives.isEmpty()) {
+                    apply(read, alternatives, 0, false);
+                    break;
+                }
+                long nextOccupied = occupied;
+                var rule = alternatives.getFirst();
+                for (int i = 0; i < tapes.size(); i++) {
+                    if (read.get(i) == BLANK && rule.write().get(i) != BLANK) nextOccupied++;
+                    else if (read.get(i) != BLANK && rule.write().get(i) == BLANK) nextOccupied--;
+                }
+                if (nextOccupied > options.maxNonBlankCells())
+                    return new RunReport(Status.LIMIT, RunStopReason.CELL_LIMIT, executed, occupied);
+                apply(read, alternatives, 0, false);
+                occupied = nextOccupied;
+                executed++;
+            }
+            return new RunReport(status, RunStopReason.HALTED, executed, occupied);
+        }
     }
 
     public record TapeSnapshot(long head, Map<Long, Character> cells) {
@@ -314,20 +351,43 @@ public final class Engine {
         }
     }
 
+    public record RunOptions(long maxTransitions, long maxNonBlankCells) {
+        public RunOptions {
+            if (maxTransitions < 0 || maxNonBlankCells < 0)
+                throw new IllegalArgumentException("Run budgets must not be negative");
+        }
+    }
+
+    public enum RunStopReason { HALTED, TRANSITION_LIMIT, CELL_LIMIT }
+
+    /** Transitions executed in this call, and occupied cells across all tapes. */
+    public record RunReport(Status status, RunStopReason reason, long executed, long nonBlankCells) {}
+
     public record SearchResult(Status status, long expanded, Machine witness) {}
 
-    public record SearchOptions(int maxExpanded, int maxDiscovered) {
+    /** Bounds dequeued configurations, unique configurations and attempted rule applications. */
+    public record SearchOptions(int maxExpanded, int maxDiscovered, long maxTransitions) {
+        public SearchOptions(int maxExpanded, int maxDiscovered) {
+            this(maxExpanded, maxDiscovered, Long.MAX_VALUE);
+        }
+
         public SearchOptions {
-            if (maxExpanded < 1 || maxDiscovered < 1) {
+            if (maxExpanded < 1 || maxDiscovered < 1 || maxTransitions < 1) {
                 throw new IllegalArgumentException("Search limits must be positive");
             }
         }
     }
 
-    public enum StopReason { ACCEPTING_PATH, EXHAUSTED, REACHABLE_CYCLE, EXPANSION_LIMIT, DISCOVERY_LIMIT }
+    public enum StopReason { ACCEPTING_PATH, EXHAUSTED, REACHABLE_CYCLE, EXPANSION_LIMIT, DISCOVERY_LIMIT, TRANSITION_LIMIT }
 
     public record SearchReport(Status status, StopReason reason, long expanded, int discovered,
-                               int peakFrontier, List<Integer> path, Machine witness) {
+                               int peakFrontier, List<Integer> path, Machine witness, long transitionsExamined) {
+        /** Source-compatible constructor for clients creating reports themselves. */
+        public SearchReport(Status status, StopReason reason, long expanded, int discovered,
+                            int peakFrontier, List<Integer> path, Machine witness) {
+            this(status, reason, expanded, discovered, peakFrontier, path, witness, 0);
+        }
+
         public SearchReport { path = List.copyOf(path); }
     }
 

@@ -28,8 +28,11 @@ public final class RegressionSuite {
         convergence();
         cyclesAndBudgets();
         exactConfigurationEquality();
+        persistentTapeProperties();
+        writeHeavySearchAndTransitionBudgets();
         witnessAndRollback();
         journalAndResumption();
+        boundedExecution();
         parsingAndAnalysis();
         sparseTape();
         cli();
@@ -181,6 +184,118 @@ public final class RegressionSuite {
         eq(Status.ACCEPTED, Engine.search(collision, "", new SearchOptions(20, 20)).status());
     }
 
+    private static void persistentTapeProperties() {
+        var random = new Random(2137);
+        var actual = PersistentCells.EMPTY;
+        var expected = new TreeMap<Long, Character>();
+        var snapshots = new ArrayList<PersistentCells>();
+        var originals = new ArrayList<Map<Long, Character>>();
+        for (int i = 0; i < 8_000; i++) {
+            long address = switch (i % 9) {
+                case 0 -> Long.MIN_VALUE;
+                case 1 -> Long.MAX_VALUE;
+                case 2 -> random.nextLong();
+                default -> random.nextInt(401) - 200;
+            };
+            char symbol = "_ABC".charAt(random.nextInt(4));
+            var before = actual;
+            char previous = expected.getOrDefault(address, BLANK);
+            actual = actual.write(address, symbol);
+            if (symbol == BLANK) expected.remove(address);
+            else expected.put(address, symbol);
+            eq(previous, before.read(address));
+            eq(symbol, actual.read(address));
+            eq(expected.size(), actual.size());
+            eq(expected.hashCode(), actual.hashCode());
+            if (symbol == previous) check(before == actual, "No-op must share its root");
+            if (i % 100 == 0) {
+                snapshots.add(actual);
+                originals.add(Map.copyOf(expected));
+            }
+        }
+        for (int i = 0; i < snapshots.size(); i++) {
+            var snapshot = snapshots.get(i);
+            var reversed = new TreeMap<Long, Character>(Comparator.reverseOrder());
+            reversed.putAll(originals.get(i));
+            var rebuilt = PersistentCells.EMPTY;
+            for (var entry : reversed.entrySet()) {
+                eq(entry.getValue(), snapshot.read(entry.getKey()));
+                rebuilt = rebuilt.write(entry.getKey(), entry.getValue());
+            }
+            eq(snapshot, rebuilt);
+            eq(rebuilt, snapshot);
+            eq(snapshot.hashCode(), rebuilt.hashCode());
+        }
+        var collisionA = PersistentCells.EMPTY.write(0, 'A').write(1, 'C');
+        var collisionB = PersistentCells.EMPTY.write(0, 'C').write(1, 'A');
+        eq(collisionA.hashCode(), collisionB.hashCode());
+        check(!collisionA.equals(collisionB), "Hash equality is not tape equality");
+        var ascending = PersistentCells.EMPTY;
+        for (long i = -2_000; i <= 2_000; i++) ascending = ascending.write(i, '1');
+        eq(4_001, ascending.size());
+        for (long i = 2_000; i >= -2_000; i--) ascending = ascending.write(i, BLANK);
+        check(ascending == PersistentCells.EMPTY, "Removing every cell returns empty tape");
+    }
+
+    private static void writeHeavySearchAndTransitionBudgets() {
+        var growth = program("q0 _ q0 1 R");
+        var report = Engine.search(growth, "", new SearchOptions(20_000, 20_001, 20_001));
+        eq(Status.LIMIT, report.status());
+        eq(StopReason.EXPANSION_LIMIT, report.reason());
+        eq(20_000L, report.transitionsExamined());
+        eq(20_001, report.discovered());
+
+        // Every attempted alternative counts, even if it converges or is discarded.
+        var duplicates = program("q0 _ reject _ S", "q0 _ reject _ S", "q0 _ reject _ S");
+        var limited = Engine.search(duplicates, "", new SearchOptions(10, 10, 2));
+        eq(StopReason.TRANSITION_LIMIT, limited.reason());
+        eq(2L, limited.transitionsExamined());
+        eq(2, limited.discovered());
+        eq(1L, limited.expanded());
+        eq(1, limited.peakFrontier());
+        var exact = Engine.search(duplicates, "", new SearchOptions(10, 10, 3));
+        eq(StopReason.EXHAUSTED, exact.reason());
+        eq(3L, exact.transitionsExamined());
+        var discarded = Engine.search(duplicates, "", new SearchOptions(10, 1, 2));
+        eq(StopReason.TRANSITION_LIMIT, discarded.reason());
+        eq(2L, discarded.transitionsExamined());
+        eq(1, discarded.discovered());
+        var accepting = Engine.search(program("q0 _ accept A S"), "",
+                new SearchOptions(2, 2, 1));
+        eq(Status.ACCEPTED, accepting.status());
+        eq(List.of(0), accepting.path());
+        eq(1L, accepting.transitionsExamined());
+        var noRule = Engine.search(program("q0 1 accept 1 S"), "", new SearchOptions(1, 1, 1));
+        eq(0L, noRule.transitionsExamined());
+        eq(StopReason.EXHAUSTED, noRule.reason());
+        error(IllegalArgumentException.class, "positive", () -> new SearchOptions(1, 1, 0));
+        eq(Long.MAX_VALUE, new SearchOptions(10, 10).maxTransitions());
+
+        // Two branches write identical nonblank cells in different orders;
+        // exact configuration merging still works.
+        var convergence = program("q0 _ a A R", "q0 _ b _ R",
+                "a _ c B R", "c _ join C L", "b _ d B L",
+                "d _ e A R", "e B f B R", "f _ join C L", "join B reject B S");
+        var converged = Engine.search(convergence, "", new SearchOptions(20, 20, 20));
+        eq(StopReason.EXHAUSTED, converged.reason());
+        eq(9, converged.discovered());
+        eq(9L, converged.transitionsExamined());
+
+        // Branches have independent contents even with multiple tapes and negative heads.
+        var multi = program("tapes 2", "q0 1_ left A_ LL", "q0 1_ right BB LR",
+                "left __ reject __ SS", "right __ accept CD SS");
+        var witness = Engine.search(multi, "1", new SearchOptions(8, 8, 8));
+        eq(Status.ACCEPTED, witness.status());
+        eq(List.of(1, 0), witness.path());
+        eq("CB", witness.witness().tape(0).contents());
+        eq("BD", witness.witness().tape(1).contents());
+        eq(-1L, witness.witness().tape(0).head());
+        eq(1L, witness.witness().tape(1).head());
+        check(witness.witness().undo(), "The persistent-search witness is reversible");
+        eq("B", witness.witness().tape(0).contents());
+        eq("B", witness.witness().tape(1).contents());
+    }
+
     private static void witnessAndRollback() throws IOException {
         var result = Engine.search(example("branching"), "", new SearchOptions(10, 10));
         eq(StopReason.ACCEPTING_PATH, result.reason());
@@ -227,6 +342,48 @@ public final class RegressionSuite {
         eq("", nondeterministic.tape(0).contents());
     }
 
+    private static void boundedExecution() {
+        var definition = program("q0 _ q0 1 R");
+        var machine = new Machine(definition, "", 3);
+        var limited = machine.runBounded(new RunOptions(10, 3));
+        eq(Status.LIMIT, limited.status());
+        eq(RunStopReason.CELL_LIMIT, limited.reason());
+        eq(3L, limited.executed());
+        eq(3L, limited.nonBlankCells());
+        eq(3, machine.undoDepth());
+        eq(Status.RUNNING, machine.status());
+        var saved = machine.checkpoint();
+        eq(0L, machine.runBounded(new RunOptions(10, 3)).executed());
+        eq(saved, machine.checkpoint());
+        eq(3, machine.undoDepth());
+        var resumed = machine.runBounded(new RunOptions(2, 5));
+        eq(RunStopReason.TRANSITION_LIMIT, resumed.reason());
+        eq(2L, resumed.executed());
+        eq(5L, resumed.nonBlankCells());
+        eq("11111", machine.tape(0).contents());
+        check(machine.undo(), "Bounded transition is reversible");
+        eq(4L, machine.steps());
+
+        var tooLarge = new Machine(definition, "11", 0);
+        eq(RunStopReason.CELL_LIMIT, tooLarge.runBounded(new RunOptions(100, 1)).reason());
+        eq(0L, tooLarge.steps());
+        var transfer = new Machine(program("tapes 2", "q0 1_ accept _1 LS"), "1");
+        eq(Status.ACCEPTED, transfer.runBounded(new RunOptions(1, 1)).status());
+        eq("", transfer.tape(0).contents());
+        eq("1", transfer.tape(1).contents());
+        var blocked = new Machine(program("tapes 2", "q0 __ accept AB RS"), "");
+        var before = blocked.checkpoint();
+        eq(RunStopReason.CELL_LIMIT, blocked.runBounded(new RunOptions(1, 1)).reason());
+        eq(before, blocked.checkpoint());
+        eq(0, blocked.undoDepth());
+        eq(Status.ACCEPTED, blocked.runBounded(new RunOptions(1, 2)).status());
+        eq(0L, blocked.runBounded(new RunOptions(0, 0)).executed());
+        var noRule = new Machine(program("q0 1 accept 1 S"), "");
+        eq(Status.UNDEFINED, noRule.runBounded(new RunOptions(1, 0)).status());
+        eq(0L, noRule.steps());
+        error(IllegalArgumentException.class, "negative", () -> new RunOptions(1, -1));
+    }
+
     private static void parsingAndAnalysis() {
         eq(2, program("\uFEFF# comment", "q0 1_ accept 11 SS", "tapes 2").tapes());
         error(IllegalArgumentException.class, "Line 2: read requires 2", () -> program("tapes 2", "q0 1 accept 11 RR"));
@@ -271,6 +428,11 @@ public final class RegressionSuite {
             check(stdout.toString(StandardCharsets.UTF_8).contains("ACCEPTED steps=8 state=accept"), "CLI result");
             eq(0, Main.execute(new String[]{"examples/loop.tm", "", "10", "search", "4"}, out, err));
             check(stdout.toString(StandardCharsets.UTF_8).contains("REACHABLE_CYCLE"), "CLI search diagnostics");
+            eq(0, Main.execute(new String[]{"examples/branching.tm", "", "10", "search", "10", "1"}, out, err));
+            check(stdout.toString(StandardCharsets.UTF_8).contains("reason=TRANSITION_LIMIT transitions=1"),
+                    "CLI transition budget");
+            eq(0, Main.execute(new String[]{"examples/increment.tm", "1011", "100", "bounded", "2"}, out, err));
+            check(stdout.toString(StandardCharsets.UTF_8).contains("reason=CELL_LIMIT cells=4"), "CLI cell budget");
             eq(0, Main.execute(new String[]{"analyze", "examples/increment.tm"}, out, err));
             check(stdout.toString(StandardCharsets.UTF_8).contains("acceptStructurallyReachable=true"), "CLI analysis");
             eq(2, Main.execute(new String[]{"examples/increment.tm", "1", "-1"}, out, err));

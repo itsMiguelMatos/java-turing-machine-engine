@@ -37,7 +37,7 @@ public final class Main {
                 out.println("duplicateRules=" + report.duplicateRules());
                 return 0;
             }
-            if (args.length < 2 || args.length > 5) throw new IllegalArgumentException("Invalid argument count");
+            if (args.length < 2 || args.length > 6) throw new IllegalArgumentException("Invalid argument count");
             var definition = parse(Files.readAllLines(Path.of(args[0])));
             long limit = args.length > 2 ? Long.parseLong(args[2]) : 10_000;
             if (limit < 0) throw new IllegalArgumentException("Limit must not be negative");
@@ -45,20 +45,30 @@ public final class Main {
             switch (mode) {
                 case "search" -> {
                     int expandedLimit = Math.toIntExact(limit);
-                    int discoveredLimit = args.length == 5 ? Integer.parseInt(args[4])
+                    int discoveredLimit = args.length >= 5 ? Integer.parseInt(args[4])
                             : (int) Math.min(Integer.MAX_VALUE, Math.max(1_024L, 4L * expandedLimit));
+                    long transitionLimit = args.length == 6 ? Long.parseLong(args[5])
+                            : Math.max(1_024L, 64L * expandedLimit);
                     var report = Engine.search(definition, args[1],
-                            new SearchOptions(expandedLimit, discoveredLimit));
-                    out.printf("%s expanded=%d discovered=%d frontier=%d reason=%s%n",
+                            new SearchOptions(expandedLimit, discoveredLimit, transitionLimit));
+                    out.printf("%s expanded=%d discovered=%d frontier=%d reason=%s transitions=%d%n",
                             report.status(), report.expanded(), report.discovered(),
-                            report.peakFrontier(), report.reason());
+                            report.peakFrontier(), report.reason(), report.transitionsExamined());
                     if (report.witness() != null) {
                         out.println("path=" + report.path());
                         printTapes(report.witness(), definition.tapes(), out);
                     }
                 }
+                case "bounded" -> {
+                    if (args.length != 5) throw new IllegalArgumentException("bounded requires a cell limit");
+                    var machine = new Machine(definition, args[1], 0);
+                    var report = machine.runBounded(new RunOptions(limit, Long.parseLong(args[4])));
+                    out.printf("%s steps=%d state=%s reason=%s cells=%d%n", report.status(),
+                            machine.steps(), machine.state(), report.reason(), report.nonBlankCells());
+                    printTapes(machine, definition.tapes(), out);
+                }
                 case "run", "trace" -> {
-                    if (args.length == 5) throw new IllegalArgumentException("Discovery limit is search-only");
+                    if (args.length > 4) throw new IllegalArgumentException("Extra limits require search or bounded mode");
                     // CLI does not expose undo and therefore need not retain a journal.
                     var machine = new Machine(definition, args[1], 0);
                     Status result = mode.equals("trace") ? trace(machine, limit, out) : machine.run(limit);
@@ -104,10 +114,11 @@ public final class Main {
     private static void usage(PrintStream out) {
         out.println("""
                 Usage:
-                  java -jar engine.jar machine.tm input [limit] [run|trace|search] [maxDiscovered]
+                  java -jar engine.jar machine.tm input [limit] [run|trace|search] [maxDiscovered] [maxTransitions]
+                  java -jar engine.jar machine.tm input limit bounded maxNonBlankCells
                   java -jar engine.jar analyze machine.tm
                 Use "" for empty input; default limit: 10000.
-                Search limits count expanded and newly discovered configurations.
+                Search limits count expanded configurations, discovered configurations and attempted rules.
                 """);
     }
 }
