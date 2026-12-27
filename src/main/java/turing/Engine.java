@@ -175,6 +175,28 @@ public final class Engine {
         public Status status() { return status; }
         public Tape tape(int index) { return tapes.get(index).copy(); }
         public int undoDepth() { return history.size(); }
+
+        /** Immutable checkpoint, independent of subsequent machine mutations. */
+        public Checkpoint checkpoint() {
+            return new Checkpoint(def, state, steps, status,
+                    tapes.stream().map(t -> new TapeSnapshot(t.head(), t.cells())).toList());
+        }
+
+        /** Resume from a checkpoint with a fresh undo journal. */
+        public static Machine resume(Checkpoint checkpoint, int historyCapacity) {
+            Objects.requireNonNull(checkpoint);
+            var machine = new Machine(checkpoint.definition(), "", historyCapacity);
+            machine.state = checkpoint.state();
+            machine.steps = checkpoint.steps();
+            machine.status = checkpoint.status();
+            for (int i = 0; i < machine.tapes.size(); i++) {
+                var snapshot = checkpoint.tapes().get(i);
+                var tape = machine.tapes.get(i);
+                tape.head = snapshot.head();
+                tape.cells.putAll(snapshot.cells());
+            }
+            return machine;
+        }
         public Optional<Transition> lastTransition() { return Optional.ofNullable(lastTransition); }
 
         private List<Character> read() {
@@ -261,6 +283,34 @@ public final class Engine {
                 apply(read, choices, 0, false);
             }
             return status == Status.RUNNING ? Status.LIMIT : status;
+        }
+    }
+
+    public record TapeSnapshot(long head, Map<Long, Character> cells) {
+        public TapeSnapshot {
+            cells = Map.copyOf(cells);
+            if (cells.containsValue(BLANK)) throw new IllegalArgumentException("Blank stored cell");
+        }
+    }
+
+    /** In-memory checkpoint; history and debug records are deliberately excluded. */
+    public record Checkpoint(Definition definition, String state, long steps,
+                             Status status, List<TapeSnapshot> tapes) {
+        public Checkpoint {
+            Objects.requireNonNull(definition);
+            requireState(state);
+            Objects.requireNonNull(status);
+            tapes = List.copyOf(tapes);
+            if (steps < 0 || tapes.size() != definition.tapes() || status == Status.LIMIT)
+                throw new IllegalArgumentException("Invalid checkpoint");
+            var expected = definition.statusOf(state);
+            if (status != expected && !(status == Status.UNDEFINED && expected == Status.RUNNING))
+                throw new IllegalArgumentException("State/status mismatch");
+            if (status == Status.UNDEFINED) {
+                var read = tapes.stream().map(t -> t.cells().getOrDefault(t.head(), BLANK)).toList();
+                if (definition.rules().containsKey(new Key(state, read)))
+                    throw new IllegalArgumentException("Undefined checkpoint has a matching rule");
+            }
         }
     }
 
