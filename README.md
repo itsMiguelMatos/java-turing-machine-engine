@@ -128,9 +128,9 @@ Depth 2         reject   accept  pending
 
 The queue expands configurations in increasing depth, rather than following a single branch indefinitely.
 
-The nondeterministic executor uses breadth-first search. Each branch uses immutable snapshots. Unchanged cell maps are shared; writes create a new map. Exact configuration deduplication and cached content hashes avoid repeated expansion without confusing convergent branches with cycles. Breadth-first traversal returns a shortest accepting path if the budgets suffice.
+The nondeterministic executor uses breadth-first search. Each branch uses immutable snapshots. Tape contents use a persistent AVL tree: unchanged subtrees are shared, and each write creates only O(log n) new nodes for n occupied cells. Exact configuration deduplication and cached content hashes avoid repeated expansion without confusing convergent branches with cycles. Breadth-first traversal returns a shortest accepting path if the budgets suffice.
 
-The cost is memory: the frontier may grow exponentially. Separate expansion and discovery budgets constrain the number of processed and stored configurations respectively. A complete graph is checked for real directed cycles using Kahn’s algorithm. The accepted witness is replayable and reversible, not just a final tape snapshot.
+The cost is memory: the frontier may grow exponentially. Separate expansion, discovery and attempted-transition budgets constrain dequeued configurations, stored configurations and rule applications respectively. A complete graph is checked for real directed cycles using Kahn’s algorithm. The accepted witness is replayable and reversible, not just a final tape snapshot.
 
 ## Running the code
 
@@ -154,8 +154,11 @@ The last argument is a transition budget. Additional commands are available:
 # Inspect every executed transition.
 java -jar target/engine.jar examples/increment.tm 1011 100 trace
 
-# Explore branches: up to 100 expansions and 500 discovered configurations.
-java -jar target/engine.jar examples/branching.tm "" 100 search 500
+# Explore branches: up to 100 expansions, 500 discoveries and 2,000 rule attempts.
+java -jar target/engine.jar examples/branching.tm "" 100 search 500 2000
+
+# Run with an occupied-cell ceiling across all tapes.
+java -jar target/engine.jar examples/copy.tm 1011 100 bounded 8
 
 # Static diagnostics, without executing a machine.
 java -jar target/engine.jar analyze examples/palindrome.tm
@@ -181,9 +184,14 @@ machine.undo();
 machine.run(100);
 System.out.println(machine.tape(0).contents());
 
-var report = Engine.search(definition, "1011", new Engine.SearchOptions(100, 500));
+var report = Engine.search(definition, "1011", new Engine.SearchOptions(100, 500, 2000));
 System.out.println(report.reason());
 System.out.println(report.path());
+System.out.println(report.transitionsExamined());
+
+var bounded = new Engine.Machine(definition, "1011", 32);
+var run = bounded.runBounded(new Engine.RunOptions(100, 8));
+System.out.println(run.reason());
 ```
 
 ### Checkpoints and independent execution
@@ -200,7 +208,7 @@ A checkpoint captures the definition, state, transition count, status, tape head
 
 ### Verification and performance
 
-Run `mvn clean verify` for the JUnit suite, including the expanded regression harness. On a JDK 21 installation without Maven, run `bash scripts/verify.sh` (Linux, macOS or Git Bash). It compiles the engine with strict warnings and executes deterministic, randomized and exhaustive regressions. The standalone suite passed 2,807 checks in the development environment; Maven/JUnit execution is delegated to the CI workflow.
+Run `mvn clean verify` for the JUnit suite, including the expanded regression harness. On a JDK 21 installation without Maven, run `bash scripts/verify.sh` (Linux, macOS or Git Bash). It compiles the engine with strict warnings and executes deterministic, randomized and exhaustive regressions. The standalone suite passed 85,272 checks in the development environment; Maven/JUnit execution is delegated to the CI workflow.
 
 For a reproducible local smoke benchmark after Maven compilation:
 
@@ -210,9 +218,18 @@ java -cp "target/classes:target/test-classes" turing.EngineBenchmark 100000
 
 On Windows use a semicolon rather than a colon in the classpath. The harness warms up each workload and reports the median of five timed samples; it is not a JMH benchmark or a cross-machine speed guarantee.
 
+The write-heavy search benchmark isolates a machine that writes one new cell per configuration:
+
+```sh
+java -Xms128m -Xmx512m -cp "target/classes:target/test-classes" turing.SearchWriteBenchmark 1500
+```
+
+See [benchmark method and measured comparison](docs/ENGINE.md#write-heavy-search-benchmark) for the before/after run.
+
 | File | Responsibility |
 | :--- | :--- |
 | [Engine.java](src/main/java/turing/Engine.java) | Tape, rules, machine state, reverse execution and branching |
+| [PersistentCells.java](src/main/java/turing/PersistentCells.java) | Immutable sparse AVL tree with structural sharing |
 | [ConfigurationSearch.java](src/main/java/turing/ConfigurationSearch.java) | Canonical configuration graph, BFS, exact cycle check, witness replay |
 | [ProgramParser.java](src/main/java/turing/ProgramParser.java) | Source-aware .tm parser |
 | [ProgramAnalysis.java](src/main/java/turing/ProgramAnalysis.java) | Structural state-graph diagnostics |
@@ -232,6 +249,8 @@ A general halting detector is deliberately absent. An execution budget is a reso
 
 ACCEPTED and REJECTED correspond to designated terminal states. UNDEFINED means the state and scanned symbols have no matching rule; it is distinct from formal rejection. LIMIT is returned by run when the budget is exhausted without changing the internal RUNNING status, so another call can resume execution.
 
-Nondeterministic search counts configurations removed from the queue and reports separately how many configurations were discovered and the peak frontier. The legacy Java search overload retains the expansion-only budget; the detailed overload accepts both bounds. The CLI defaults the discovery bound to max(1024, 4 × expansion limit), capped at Integer.MAX_VALUE.
+Nondeterministic search counts configurations removed from the queue and reports separately how many configurations were discovered and the peak frontier. The legacy Java search overload retains the expansion-only budget; the detailed overload accepts up to three bounds. The two-argument SearchOptions constructor keeps the original unlimited rule-attempt budget. The CLI defaults discovery to max(1024, 4 × expansion limit), capped at Integer.MAX_VALUE, and attempted transitions to max(1024, 64 × expansion limit). A transition budget counts each examined alternative, even if it leads to an already known or discarded configuration. A truncated search may return TRANSITION_LIMIT before dequeuing an accepting vertex.
+
+Deterministic `runBounded` adds a separate occupied-cell ceiling across all tapes (including input), alongside a per-call transition budget. CELL_LIMIT returns before any blocked transition is applied; the machine remains resumable. A cell transfer between tapes is checked by its net occupancy change. Neither the cell ceiling nor the search budgets are a guarantee about heap bytes; input allocation and undo history are separate costs.
 
 A repeated configuration is not itself a proof of a cycle. Fully explored acyclic graphs without acceptance return REJECTED / EXHAUSTED; fully explored graphs with a cycle return LIMIT / REACHABLE_CYCLE. A truncated search returns a resource-limit reason instead. Undefined branches count as nonaccepting dead ends. The discovery limit bounds configurations, **not bytes of heap**.

@@ -104,9 +104,9 @@ Configuração inicial
    rejeição  aceita  pendente
 ```
 
-Cada ramo usa snapshots imutáveis. Mapas de células não modificados são compartilhados, e escritas geram novos mapas. A deduplicação considera o estado, as posições de todos os cabeçotes e o conteúdo exato das fitas. A busca em largura encontra um caminho de aceitação mais curto quando os orçamentos são suficientes.
+Cada ramo usa snapshots imutáveis. O conteúdo das fitas usa uma árvore AVL persistente: subárvores não modificadas são compartilhadas e cada escrita cria apenas O(log n) novos nós, para n células ocupadas. A deduplicação considera o estado, as posições de todos os cabeçotes e o conteúdo exato das fitas. A busca em largura encontra um caminho de aceitação mais curto quando os orçamentos são suficientes.
 
-O problema é o crescimento da fronteira: com b alternativas por configuração e profundidade d, o número de configurações pode crescer na ordem de O(b^d). Os limites de expansão e de descoberta restringem separadamente as configurações processadas e armazenadas. Ao esgotar completamente o grafo, o algoritmo de Kahn distingue ciclos reais de convergências de ramos. O caminho de aceitação é reconstruído e pode ser desfeito passo a passo.
+O problema é o crescimento da fronteira: com b alternativas por configuração e profundidade d, o número de configurações pode crescer na ordem de O(b^d). Os limites de expansão, descoberta e tentativas de transição restringem as configurações retiradas da fila, armazenadas e as alternativas examinadas, respectivamente. Ao esgotar completamente o grafo, o algoritmo de Kahn distingue ciclos reais de convergências de ramos. O caminho de aceitação é reconstruído e pode ser desfeito passo a passo.
 
 ## Compilação e execução
 
@@ -130,8 +130,11 @@ O último argumento limita a quantidade de transições. Também é possível:
 # Visualizar cada transição.
 java -jar target/engine.jar examples/increment.tm 1011 100 trace
 
-# Explorar até 100 configurações, armazenando até 500.
-java -jar target/engine.jar examples/branching.tm "" 100 search 500
+# Explorar até 100 configurações, armazenando até 500 e examinando até 2.000 regras.
+java -jar target/engine.jar examples/branching.tm "" 100 search 500 2000
+
+# Executar com limite de células ocupadas em todas as fitas.
+java -jar target/engine.jar examples/copy.tm 1011 100 bounded 8
 
 # Analisar a estrutura da máquina sem executá-la.
 java -jar target/engine.jar analyze examples/palindrome.tm
@@ -157,9 +160,14 @@ machine.undo();
 machine.run(100);
 System.out.println(machine.tape(0).contents());
 
-var report = Engine.search(definition, "1011", new Engine.SearchOptions(100, 500));
+var report = Engine.search(definition, "1011", new Engine.SearchOptions(100, 500, 2000));
 System.out.println(report.reason());
 System.out.println(report.path());
+System.out.println(report.transitionsExamined());
+
+var bounded = new Engine.Machine(definition, "1011", 32);
+var run = bounded.runBounded(new Engine.RunOptions(100, 8));
+System.out.println(run.reason());
 ```
 
 ### Testes e desempenho
@@ -167,7 +175,7 @@ System.out.println(report.path());
 O comando `mvn clean verify` executa o JUnit, incluindo a suíte ampliada de regressão.
 Sem Maven, em um JDK 21, use `bash scripts/verify.sh` (Linux, macOS ou Git Bash).
 O script compila o motor com avisos estritos e executa verificações determinísticas,
-aleatórias e exaustivas. A suíte independente passou por 2.807 verificações no ambiente de desenvolvimento; a execução Maven/JUnit fica a cargo do CI.
+aleatórias e exaustivas. A suíte independente passou por 85.272 verificações no ambiente de desenvolvimento; a execução Maven/JUnit fica a cargo do CI.
 
 Após compilar com Maven, execute o benchmark local:
 
@@ -177,9 +185,18 @@ java -cp "target/classes:target/test-classes" turing.EngineBenchmark 100000
 
 No Windows, substitua os dois-pontos por ponto e vírgula no classpath. O benchmark aquece cada carga de trabalho e apresenta a mediana de cinco amostras. Não substitui o JMH nem promete o mesmo desempenho em todos os ambientes.
 
+Para isolar a busca que grava uma nova célula por configuração:
+
+```sh
+java -Xms128m -Xmx512m -cp "target/classes:target/test-classes" turing.SearchWriteBenchmark 1500
+```
+
+Consulte o [método e resultado do benchmark comparativo](docs/ENGINE.md#write-heavy-search-benchmark).
+
 | Arquivo | Responsabilidade |
 | :--- | :--- |
 | [Engine.java](src/main/java/turing/Engine.java) | Fita, transições, estados, reversão e busca |
+| [PersistentCells.java](src/main/java/turing/PersistentCells.java) | Árvore AVL esparsa persistente e compartilhamento estrutural |
 | [ConfigurationSearch.java](src/main/java/turing/ConfigurationSearch.java) | Grafo de configurações, BFS, ciclos e reconstrução |
 | [ProgramParser.java](src/main/java/turing/ProgramParser.java) | Parser com diagnóstico por linha |
 | [ProgramAnalysis.java](src/main/java/turing/ProgramAnalysis.java) | Análise estrutural da máquina |
@@ -201,6 +218,8 @@ O problema da parada não é resolvido por um limite de execução. LIMIT signif
 
 ACCEPTED e REJECTED são estados terminais definidos pela máquina. UNDEFINED significa que o par estado/símbolos não encontrou uma regra; não é necessariamente uma rejeição formal. LIMIT é devolvido pelo método run quando o orçamento acaba, sem transformar o estado interno RUNNING em um estado terminal. Isso permite continuar a execução em outra chamada.
 
-A busca não determinística conta configurações retiradas da fila e informa separadamente configurações descobertas e o tamanho máximo da fronteira. A API Java anterior mantém o orçamento de expansão; a nova sobrecarga recebe os dois limites. No terminal, o limite padrão de descoberta é max(1024, 4 × limite de expansão), limitado ao Integer.MAX_VALUE.
+A busca não determinística conta configurações retiradas da fila e informa separadamente configurações descobertas e o tamanho máximo da fronteira. A API Java anterior mantém o orçamento de expansão; a sobrecarga detalhada recebe até três limites. O construtor SearchOptions de dois argumentos conserva o orçamento ilimitado de tentativas de regras. No terminal, o padrão de descoberta é max(1024, 4 × limite de expansão), limitado ao Integer.MAX_VALUE, e o padrão de tentativas de transição é max(1024, 64 × limite de expansão). Cada alternativa examinada conta, mesmo se converge para uma configuração conhecida ou é descartada. Uma busca truncada pode retornar TRANSITION_LIMIT antes de retirar uma configuração aceitante da fila.
+
+A execução determinística `runBounded` adiciona um teto de células ocupadas em todas as fitas, incluindo a entrada. CELL_LIMIT ocorre antes de aplicar uma transição que excederia esse teto; a máquina permanece retomável. Transferências entre fitas são verificadas pela variação líquida de ocupação. Nenhum desses limites garante um teto de bytes da heap: a alocação inicial e o histórico de reversão têm custos separados.
 
 Configuração repetida não é, por si só, comprovante de ciclo. Grafos acíclicos completamente explorados e sem aceitação retornam REJECTED / EXHAUSTED. Grafos completos com ciclo retornam LIMIT / REACHABLE_CYCLE. Buscas truncadas informam limites de recursos. Ramos sem regra são becos sem saída não aceitantes. O limite de descoberta restringe configurações, **não bytes de memória**.
