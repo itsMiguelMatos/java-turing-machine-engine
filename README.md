@@ -186,6 +186,18 @@ System.out.println(report.reason());
 System.out.println(report.path());
 ```
 
+### Checkpoints and independent execution
+
+```java
+var machine = new Engine.Machine(definition, "1011", 32);
+machine.step(0);
+var checkpoint = machine.checkpoint();
+var fork = Engine.Machine.resume(checkpoint, 32);
+fork.run(100);
+```
+
+A checkpoint captures the definition, state, transition count, status, tape heads and nonblank cells. Its maps and lists are immutable. Resuming copies the tape contents into an independent machine with a fresh undo journal; transitions before the checkpoint cannot be undone in that machine. Checkpoints are in-memory objects, not a persistent file format. Capturing and restoring them requires storage proportional to the number of nonblank cells; they are not constant-time copy-on-write snapshots.
+
 ### Verification and performance
 
 Run `mvn clean verify` for the JUnit suite, including the expanded regression harness. On a JDK 21 installation without Maven, run `bash scripts/verify.sh` (Linux, macOS or Git Bash). It compiles the engine with strict warnings and executes deterministic, randomized and exhaustive regressions. The standalone suite passed 2,807 checks in the development environment; Maven/JUnit execution is delegated to the CI workflow.
