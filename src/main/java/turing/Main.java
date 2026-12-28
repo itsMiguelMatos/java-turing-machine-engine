@@ -37,20 +37,76 @@ public final class Main {
                 out.println("duplicateRules=" + report.duplicateRules());
                 return 0;
             }
-            if (args.length < 2 || args.length > 6) throw new IllegalArgumentException("Invalid argument count");
+            if (args[0].equals("checkpoint")) {
+                if (args.length != 5) throw new IllegalArgumentException("checkpoint requires machine, input, budget and output");
+                Path machineFile = Path.of(args[1]);
+                Path output = Path.of(args[4]);
+                checkCheckpointDestination(machineFile, output);
+                var definition = parse(Files.readAllLines(machineFile));
+                var machine = new Machine(definition, args[2], 0);
+                var result = machine.run(Long.parseLong(args[3]));
+                CheckpointIO.save(output, machine.checkpoint());
+                out.printf("%s steps=%d checkpoint=%s%n", result, machine.steps(), output);
+                return 0;
+            }
+            if (args[0].equals("resume")) {
+                if (args.length < 4 || args.length > 5)
+                    throw new IllegalArgumentException("resume requires machine, checkpoint, budget and optional output");
+                Path machineFile = Path.of(args[1]);
+                var definition = parse(Files.readAllLines(machineFile));
+                var machine = Machine.resume(CheckpointIO.load(Path.of(args[2]), definition), 0);
+                var result = machine.run(Long.parseLong(args[3]));
+                if (args.length == 5) {
+                    Path output = Path.of(args[4]);
+                    checkCheckpointDestination(machineFile, output);
+                    CheckpointIO.save(output, machine.checkpoint());
+                }
+                out.printf("%s steps=%d state=%s%n", result, machine.steps(), machine.state());
+                printTapes(machine, definition.tapes(), out);
+                return 0;
+            }
+            if (args[0].equals("compare-increment")) {
+                if (args.length != 4) throw new IllegalArgumentException("compare-increment requires machine, binary input and budget");
+                var definition = parse(Files.readAllLines(Path.of(args[1])));
+                var report = ModelComparison.increment(definition, args[2], Long.parseLong(args[3]));
+                out.printf("Turing status=%s transitions=%d output=%s%n",
+                        report.turingStatus(), report.turingSteps(), report.turingOutput());
+                out.printf("Stored-program status=%s instructions=%d output=%d%n",
+                        report.storedStatus(), report.instructions(), report.storedOutput());
+                out.printf("expected=%d equivalent=%s%n", report.expected(), report.equivalent());
+                return report.equivalent() ? 0 : 1;
+            }
+            if (args[0].equals("vm")) {
+                if (args.length < 2 || args.length > 4)
+                    throw new IllegalArgumentException("vm requires an assembly file and optional budget and memory words");
+                long[] image = StoredProgramAssembler.assemble(Files.readAllLines(Path.of(args[1])));
+                long budget = args.length >= 3 ? Long.parseLong(args[2]) : 10_000;
+                int words = args.length == 4 ? Integer.parseInt(args[3]) : image.length;
+                var vm = new StoredProgramMachine(image, words);
+                var report = vm.run(budget);
+                out.printf("%s instructions=%d pc=%d accumulator=%d%n",
+                        report.status(), report.totalExecuted(), report.pc(), report.accumulator());
+                if (report.fault() != null) err.println("VM fault: " + report.fault());
+                return report.status() == StoredProgramMachine.Status.FAULT ? 2 : 0;
+            }
+            if (args.length < 2 || args.length > 7) throw new IllegalArgumentException("Invalid argument count");
             var definition = parse(Files.readAllLines(Path.of(args[0])));
             long limit = args.length > 2 ? Long.parseLong(args[2]) : 10_000;
             if (limit < 0) throw new IllegalArgumentException("Limit must not be negative");
             String mode = args.length > 3 ? args[3] : "run";
             switch (mode) {
-                case "search" -> {
+                case "search", "parallel-search" -> {
+                    if (mode.equals("search") && args.length > 6) throw new IllegalArgumentException("Workers require parallel-search");
                     int expandedLimit = Math.toIntExact(limit);
                     int discoveredLimit = args.length >= 5 ? Integer.parseInt(args[4])
                             : (int) Math.min(Integer.MAX_VALUE, Math.max(1_024L, 4L * expandedLimit));
-                    long transitionLimit = args.length == 6 ? Long.parseLong(args[5])
+                    long transitionLimit = args.length >= 6 ? Long.parseLong(args[5])
                             : Math.max(1_024L, 64L * expandedLimit);
-                    var report = Engine.search(definition, args[1],
-                            new SearchOptions(expandedLimit, discoveredLimit, transitionLimit));
+                    var options = new SearchOptions(expandedLimit, discoveredLimit, transitionLimit);
+                    var report = mode.equals("parallel-search")
+                            ? Engine.searchParallel(definition, args[1], options, args.length == 7
+                                ? Integer.parseInt(args[6]) : Math.min(8, Runtime.getRuntime().availableProcessors()))
+                            : Engine.search(definition, args[1], options);
                     out.printf("%s expanded=%d discovered=%d frontier=%d reason=%s transitions=%d%n",
                             report.status(), report.expanded(), report.discovered(),
                             report.peakFrontier(), report.reason(), report.transitionsExamined());
@@ -82,6 +138,12 @@ public final class Main {
             err.println("Error: " + e.getMessage());
             return 2;
         }
+    }
+
+    private static void checkCheckpointDestination(Path machineFile, Path output) throws IOException {
+        if (machineFile.toAbsolutePath().normalize().equals(output.toAbsolutePath().normalize())
+                || (Files.exists(output) && Files.isSameFile(machineFile, output)))
+            throw new IllegalArgumentException("Checkpoint must not overwrite the machine definition");
     }
 
     private static Status trace(Machine machine, long limit, PrintStream out) {
@@ -116,6 +178,11 @@ public final class Main {
                 Usage:
                   java -jar engine.jar machine.tm input [limit] [run|trace|search] [maxDiscovered] [maxTransitions]
                   java -jar engine.jar machine.tm input limit bounded maxNonBlankCells
+                  java -jar engine.jar machine.tm input limit parallel-search maxDiscovered maxTransitions workers
+                  java -jar engine.jar checkpoint machine.tm input limit output.tmcp
+                  java -jar engine.jar resume machine.tm input.tmcp limit [output.tmcp]
+                  java -jar engine.jar compare-increment machine.tm binaryInput limit
+                  java -jar engine.jar vm program.vm [limit] [memoryWords]
                   java -jar engine.jar analyze machine.tm
                 Use "" for empty input; default limit: 10000.
                 Search limits count expanded configurations, discovered configurations and attempted rules.
