@@ -1,0 +1,7 @@
+# Word-addressed teaching ISA: instructions and data share memory.
+LOAD value
+ADD one
+STORE value
+HALT
+value: .word 41
+one: .word 1

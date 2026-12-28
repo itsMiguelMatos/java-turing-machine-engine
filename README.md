@@ -2,13 +2,13 @@
 
 <p align="center"><a href="README.md"><img src="docs/lang-en-en.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-en.svg" alt="Português (Brasil)" width="160"></a></p>
 
-`Java 21` · `Maven` · `Theory of Computation` · `v0.2.0`
+`Java 21` · `Maven` · `Theory of Computation` · `v0.3.0`
 
 [![Java engine CI](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml)
 
 > The program is the transition table. The Java code is the machine that executes it.
 
-A small computational model built around a question: how much machinery is actually necessary to execute a program? Here there is no instruction set, stack pointer or arithmetic unit. There is a tape, a head and a finite set of rules.
+A small computational model built around a question: how much machinery is actually necessary to execute a program? The classical model has no instruction set, stack pointer or arithmetic unit: only a tape, a head and finite rules. Version 0.3 adds a separate stored-program accumulator machine to compare the two models without changing Turing semantics.
 
 ## A computation on paper
 
@@ -77,7 +77,7 @@ record Key(String state, List<Character> read) {}
 record Rule(String next, List<Character> write, List<Move> moves) {}
 ```
 
-These are abbreviated declarations from [Engine.java](src/main/java/turing/Engine.java). A hash map associates each key with its possible rules. A list of rules rather than a single rule makes nondeterministic execution possible without changing the representation of a machine.
+These are abbreviated declarations from [Engine.java](src/main/java/turing/Engine.java). The immutable definition maps each key to its possible rules. At execution time a compiled program resolves control states to integer IDs and uses primitive read-vector hash tables. A list of rules rather than a single rule makes nondeterministic execution possible without changing the representation of a machine.
 
 ![Anatomy of one transition](docs/tape-transition-en.svg)
 
@@ -91,7 +91,7 @@ The formal alphabet is implicit in this version. The parser checks tape arity bu
 
 ## Memory is not an array
 
-An array would impose an arbitrary tape size and require shifting or reallocating data when the head moves past its left boundary. The tape instead stores nonblank cells in a TreeMap indexed by signed long values.
+An array would impose an arbitrary tape size and require shifting or reallocating data when the head moves past its left boundary. The mutable tape instead indexes allocated 256-cell pages by signed long addresses. Sparse pages use sorted offsets; crowded pages promote to dense arrays, then demote when occupancy falls. The search engine retains its separate persistent AVL representation.
 
 ```text
 Logical address space
@@ -106,7 +106,7 @@ Physical entries
 
 Reading an absent address returns a blank. Writing a blank removes the corresponding entry. Moving the head does not allocate a cell.
 
-For n stored cells, a tape lookup or write costs O(log n). With k tapes, the tape operations of a transition cost O(k log n), assuming comparable tape sizes. This excludes rendering, rule lookup and journal allocation. The address space is finite in practice because the head uses a Java long.
+For p allocated pages, tape lookup uses O(log(p + 1)) page indexing plus bounded work inside a 256-cell page. With k comparable tapes, transition memory operations cost O(k log(p + 1)) plus bounded per-page work. This excludes rendering, rule lookup and journal allocation. The address space is finite in practice because the head uses a Java long.
 
 ### Reversing a transition
 
@@ -204,11 +204,56 @@ var fork = Engine.Machine.resume(checkpoint, 32);
 fork.run(100);
 ```
 
-A checkpoint captures the definition, state, transition count, status, tape heads and nonblank cells. Its maps and lists are immutable. Resuming copies the tape contents into an independent machine with a fresh undo journal; transitions before the checkpoint cannot be undone in that machine. Checkpoints are in-memory objects, not a persistent file format. Capturing and restoring them requires storage proportional to the number of nonblank cells; they are not constant-time copy-on-write snapshots.
+A checkpoint captures the definition, state, transition count, status, tape heads and nonblank cells. Its maps and lists are immutable. Resuming copies the tape contents into an independent machine with a fresh undo journal; transitions before the checkpoint cannot be undone in that machine. A versioned binary checkpoint can also be saved or loaded with CheckpointIO; the file is checksummed and bound to the supplied definition by its canonical SHA-256 fingerprint. Capturing and restoring them requires storage proportional to the number of nonblank cells; they are not constant-time copy-on-write snapshots.
+
+### Architecture lab
+
+```mermaid
+flowchart LR
+  A[.tm definition] --> B[CompiledProgram]
+  B --> C[Deterministic execution]
+  B --> D[Exact configuration BFS]
+  C --> E[Adaptive paged tape]
+  D --> F[Persistent AVL tape]
+  D --> G[Ordered parallel successors]
+  C --> H[.tmcp checkpoint]
+  I[.vm assembly] --> J[Stored-program CPU]
+  C --> K[Model comparison]
+  J --> K
+```
+
+```sh
+# Parallel sibling construction, preserving sequential BFS order and limits
+java -jar target/engine.jar examples/branching.tm "" 100 parallel-search 500 2000 4
+
+# Save after three transitions, then continue in another process
+java -jar target/engine.jar checkpoint examples/increment.tm 1011 3 saved.tmcp
+java -jar target/engine.jar resume examples/increment.tm saved.tmcp 100
+
+# Run the teaching ISA and compare a binary-increment workload
+java -jar target/engine.jar vm examples/increment.vm
+java -jar target/engine.jar compare-increment examples/increment.tm 1011 100
+```
+
+The stored-program CPU uses a project-specific signed 64-bit word ISA, a program counter,
+an accumulator and unified code/data memory. The example compares numeric results
+under a limited signed range, not arbitrary programs or equivalent machine-level operation costs.
+The parallel option builds siblings in bounded batches; narrow searches may be slower due
+to worker overhead. See [architecture and format details](docs/ARCHITECTURE.md).
+
+```java
+var compiled = CompiledProgram.compile(definition);
+var independent = compiled.newMachine("1011", 0);
+independent.run(100);
+CheckpointIO.save(Path.of("saved.tmcp"), independent.checkpoint());
+var restored = Engine.Machine.resume(CheckpointIO.load(Path.of("saved.tmcp"), definition), 0);
+var parallel = Engine.searchParallel(definition, "1011",
+        new Engine.SearchOptions(100, 500, 2000), 4);
+```
 
 ### Verification and performance
 
-Run `mvn clean verify` for the JUnit suite, including the expanded regression harness. On a JDK 21 installation without Maven, run `bash scripts/verify.sh` (Linux, macOS or Git Bash). It compiles the engine with strict warnings and executes deterministic, randomized and exhaustive regressions. The standalone suite passed 85,272 checks in the development environment; Maven/JUnit execution is delegated to the CI workflow.
+Run `mvn clean verify` for the JUnit suite, including the expanded regression harness. On a JDK 21 installation without Maven, run `bash scripts/verify.sh` (Linux, macOS or Git Bash). It compiles the engine with strict warnings and executes deterministic, randomized and exhaustive regressions. The standalone suite passed 142,382 checks in the development environment; Maven/JUnit execution is delegated to the CI workflow.
 
 For a reproducible local smoke benchmark after Maven compilation:
 
@@ -224,11 +269,25 @@ The write-heavy search benchmark isolates a machine that writes one new cell per
 java -Xms128m -Xmx512m -cp "target/classes:target/test-classes" turing.SearchWriteBenchmark 1500
 ```
 
-See [benchmark method and measured comparison](docs/ENGINE.md#write-heavy-search-benchmark) for the before/after run.
+See [benchmark method and measured comparison](docs/ENGINE.md#write-heavy-search-benchmark) for the earlier persistent-tree improvement and [0.3 benchmark results](docs/ARCHITECTURE.md#local-smoke-timings) for compiled transitions and page memory.
+
+The optional JMH profile provides forked throughput tests and GC allocation profiling:
+
+```sh
+mvn -Pjmh -DskipTests package
+java -jar target/engine-benchmarks.jar -prof gc
+```
+
+JMH measures batches per second (each batch runs the parameterized number of transitions).
+The regular engine does not require JMH dependencies.
 
 | File | Responsibility |
 | :--- | :--- |
 | [Engine.java](src/main/java/turing/Engine.java) | Tape, rules, machine state, reverse execution and branching |
+| [CompiledProgram.java](src/main/java/turing/CompiledProgram.java) | Numeric states and allocation-free read-vector matching |
+| [PagedCells.java](src/main/java/turing/PagedCells.java) | Adaptive mutable memory pages |
+| [CheckpointIO.java](src/main/java/turing/CheckpointIO.java) | Versioned, bounded disk checkpoint loading |
+| [StoredProgramMachine.java](src/main/java/turing/StoredProgramMachine.java) | Independent stored-program CPU |
 | [PersistentCells.java](src/main/java/turing/PersistentCells.java) | Immutable sparse AVL tree with structural sharing |
 | [ConfigurationSearch.java](src/main/java/turing/ConfigurationSearch.java) | Canonical configuration graph, BFS, exact cycle check, witness replay |
 | [ProgramParser.java](src/main/java/turing/ProgramParser.java) | Source-aware .tm parser |

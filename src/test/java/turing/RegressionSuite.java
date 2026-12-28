@@ -36,6 +36,11 @@ public final class RegressionSuite {
         parsingAndAnalysis();
         sparseTape();
         cli();
+        adaptivePages();
+        compiledDifferential();
+        parallelDeterminism();
+        checkpointFiles();
+        storedProgramModel();
     }
 
     private static Definition example(String file) throws IOException {
@@ -417,6 +422,307 @@ public final class RegressionSuite {
         error(ArithmeticException.class, null, () -> tape.window(Long.MAX_VALUE, 2));
         error(IllegalArgumentException.class, "window", () -> tape.window(0, 1_000_001));
         error(UnsupportedOperationException.class, null, () -> tape.cells().clear());
+    }
+
+    private static void adaptivePages() {
+        var cells = new PagedCells();
+        for (int i = 0; i < 65; i++) cells.write(i, 'A');
+        eq(65, cells.size());
+        eq(1L, cells.densePages());
+        var copy = cells.copy();
+        for (int i = 0; i < 33; i++) cells.write(i, BLANK);
+        eq(32, cells.size());
+        eq(0L, cells.densePages());
+        eq(65, copy.size());
+        eq('A', copy.read(0));
+        for (int i = 33; i < 65; i++) cells.write(i, BLANK);
+        eq(0, cells.pageCount());
+
+        var random = new Random(551);
+        var reference = new TreeMap<Long, Character>();
+        for (int i = 0; i < 20_000; i++) {
+            long address = switch (i % 6) {
+                case 0 -> Long.MIN_VALUE + random.nextInt(300);
+                case 1 -> Long.MAX_VALUE - random.nextInt(300);
+                case 2 -> random.nextLong();
+                default -> random.nextInt(1024) - 512;
+            };
+            char symbol = "_AB\u0000".charAt(random.nextInt(4));
+            cells.write(address, symbol);
+            if (symbol == BLANK) reference.remove(address);
+            else reference.put(address, symbol);
+            eq(reference.size(), cells.size());
+            eq(reference.getOrDefault(address, BLANK), cells.read(address));
+            if (i % 1000 == 0) {
+                eq(reference, cells.snapshot());
+                if (!reference.isEmpty()) {
+                    eq(reference.firstKey(), cells.firstAddress());
+                    eq(reference.lastKey(), cells.lastAddress());
+                }
+                long start = i % 2000 == 0 ? Long.MIN_VALUE : -270;
+                char[] rendered = new char[320];
+                Arrays.fill(rendered, BLANK);
+                cells.render(start, start + 319, rendered);
+                for (int j = 0; j < rendered.length; j++)
+                    eq(reference.getOrDefault(start + j, BLANK), rendered[j]);
+            }
+        }
+        eq(reference, cells.snapshot());
+        var extreme = new Checkpoint(program("q0 _ accept _ S"), "q0", 0, Status.RUNNING,
+                List.of(new TapeSnapshot(Long.MAX_VALUE, Map.of(Long.MIN_VALUE, 'L', Long.MAX_VALUE, 'R'))));
+        var tape = Machine.resume(extreme, 0).tape(0);
+        eq("L_", tape.window(Long.MIN_VALUE, 2));
+        eq("_R", tape.window(Long.MAX_VALUE - 1, 2));
+        error(IllegalStateException.class, "rendering", tape::contents);
+        var two = program("tapes 2", "q0 __ accept AB RR");
+        var original = new Checkpoint(two, "q0", 0, Status.RUNNING,
+                List.of(new TapeSnapshot(0, Map.of()), new TapeSnapshot(Long.MAX_VALUE, Map.of())));
+        var blocked = Machine.resume(original, 5);
+        error(ArithmeticException.class, null, () -> blocked.step(0));
+        eq(original, blocked.checkpoint());
+        eq(0, blocked.undoDepth());
+    }
+
+    private static void compiledDifferential() {
+        var collision = program("tapes 2", "q0 AZ accept XY SS", "q0 B; reject XY SS");
+        var compiled = CompiledProgram.compile(collision);
+        eq(Arrays.hashCode(new char[]{'A', 'Z'}), Arrays.hashCode(new char[]{'B', ';'}));
+        eq("accept", compiled.lookup(compiled.stateId("q0"), new char[]{'A','Z'}).rules().getFirst().next());
+        eq("reject", compiled.lookup(compiled.stateId("q0"), new char[]{'B',';'}).rules().getFirst().next());
+        eq(List.of(), compiled.lookup(compiled.stateId("q0"), new char[]{'A','A'}).rules());
+
+        var random = new Random(7718);
+        String[] states = {"q0", "q1", "q2", "accept", "reject"};
+        char[] alphabet = {'_', 'A', 'B'};
+        for (int trial = 0; trial < 100; trial++) {
+            var rules = new HashMap<Key, List<Rule>>();
+            for (int state = 0; state < 3; state++) {
+                for (char x : alphabet) for (char y : alphabet) {
+                    if (random.nextInt(10) == 0) continue;
+                    int target = random.nextInt(12);
+                    String next = states[target < 9 ? target % 3 : (target == 11 ? 4 : 3)];
+                    rules.put(new Key(states[state], List.of(x, y)), List.of(new Rule(next,
+                            List.of(alphabet[random.nextInt(3)], alphabet[random.nextInt(3)]),
+                            List.of(Move.values()[random.nextInt(3)], Move.values()[random.nextInt(3)]))));
+                }
+            }
+            var definition = new Definition(2, "q0", "accept", "reject", rules);
+            var program = CompiledProgram.compile(definition);
+            var machine = program.newMachine("ABBA", 100);
+            var other = program.newMachine("B", 0);
+            var reference = List.of(new HashMap<Long, Character>(), new HashMap<Long, Character>());
+            for (int i = 0; i < 4; i++) reference.getFirst().put((long) i, "ABBA".charAt(i));
+            long[] heads = new long[2];
+            String state = "q0";
+            Status status = Status.RUNNING;
+            long executed = 0;
+            for (int iteration = 0; iteration < 80 && status == Status.RUNNING; iteration++) {
+                var read = List.of(reference.get(0).getOrDefault(heads[0], BLANK),
+                        reference.get(1).getOrDefault(heads[1], BLANK));
+                var choices = definition.rules().getOrDefault(new Key(state, read), List.of());
+                eq(choices, machine.choices());
+                if (choices.isEmpty()) status = Status.UNDEFINED;
+                else {
+                    var rule = choices.getFirst();
+                    for (int i = 0; i < 2; i++) {
+                        char symbol = rule.write().get(i);
+                        if (symbol == BLANK) reference.get(i).remove(heads[i]);
+                        else reference.get(i).put(heads[i], symbol);
+                        heads[i] += switch (rule.moves().get(i)) { case L -> -1; case R -> 1; case S -> 0; };
+                    }
+                    state = rule.next();
+                    status = definition.statusOf(state);
+                    executed++;
+                }
+                eq(status, machine.step(0));
+                eq(executed, machine.steps());
+                eq(state, machine.state());
+                for (int i = 0; i < 2; i++) {
+                    eq(heads[i], machine.tape(i).head());
+                    eq(reference.get(i), machine.tape(i).cells());
+                }
+            }
+            eq("B", other.tape(0).contents());
+            while (machine.undo()) {}
+            eq("ABBA", machine.tape(0).contents());
+            eq(0L, machine.steps());
+        }
+    }
+
+    private static void parallelDeterminism() {
+        var random = new Random(848);
+        for (int trial = 0; trial < 40; trial++) {
+            var lines = new ArrayList<String>();
+            for (int i = 0; i < 5; i++) {
+                for (int edge = 0; edge < 8; edge++) {
+                    int destination = random.nextInt(7);
+                    String target = destination == 5 ? "reject" : destination == 6 ? "accept" : "q" + destination;
+                    lines.add("q" + i + " _ " + target + " _ S");
+                }
+            }
+            var definition = Main.parse(lines);
+            var options = new SearchOptions(1 + random.nextInt(10), 1 + random.nextInt(10), 1 + random.nextInt(50));
+            var sequential = Engine.search(definition, "", options);
+            var parallel = Engine.searchParallel(definition, "", options, 4);
+            eq(sequential.status(), parallel.status());
+            eq(sequential.reason(), parallel.reason());
+            eq(sequential.expanded(), parallel.expanded());
+            eq(sequential.discovered(), parallel.discovered());
+            eq(sequential.peakFrontier(), parallel.peakFrontier());
+            eq(sequential.transitionsExamined(), parallel.transitionsExamined());
+            eq(sequential.path(), parallel.path());
+            eq(sequential.witness() == null ? null : sequential.witness().checkpoint(),
+                    parallel.witness() == null ? null : parallel.witness().checkpoint());
+        }
+        var two = program("tapes 2", "q0 1_ a AB LR", "q0 1_ b CD RL",
+                "a __ reject __ SS", "b __ accept EF SS");
+        var p = Engine.searchParallel(two, "1", new SearchOptions(10, 10, 10), 2);
+        eq(Status.ACCEPTED, p.status());
+        eq(List.of(1, 0), p.path());
+        eq("CE", p.witness().tape(0).contents());
+        eq("FD", p.witness().tape(1).contents());
+        error(IllegalArgumentException.class, "Workers", () -> Engine.searchParallel(two, "1", new SearchOptions(10, 10), 0));
+    }
+
+    @FunctionalInterface private interface IOAction { void run() throws IOException; }
+    private static void ioError(String message, IOAction action) {
+        checks++;
+        try { action.run(); }
+        catch (IOException e) {
+            if (e.getMessage() != null && e.getMessage().contains(message)) return;
+            throw new AssertionError("Unexpected IO error", e);
+        }
+        throw new AssertionError("Expected IO error: " + message);
+    }
+
+    private static void checkpointFiles() throws IOException {
+        var directory = Files.createTempDirectory("turing-test-");
+        var path = directory.resolve("saved.tmcp");
+        var damaged = directory.resolve("damaged.tmcp");
+        try {
+            var definition = example("copy");
+            var machine = new Machine(definition, "1011", 8);
+            machine.run(2);
+            var checkpoint = machine.checkpoint();
+            CheckpointIO.save(path, checkpoint);
+            eq(checkpoint, CheckpointIO.load(path, definition));
+            var resumed = Machine.resume(CheckpointIO.load(path, definition), 0);
+            eq(Status.ACCEPTED, resumed.run(100));
+            eq(Status.ACCEPTED, machine.run(100));
+            eq(machine.checkpoint(), resumed.checkpoint());
+            eq(0, resumed.undoDepth());
+            CheckpointIO.save(path, resumed.checkpoint());
+            eq(Status.ACCEPTED, CheckpointIO.load(path, definition).status());
+            byte[] bytes = Files.readAllBytes(path);
+            byte[] changed = bytes.clone();
+            changed[20] ^= 1;
+            Files.write(damaged, changed);
+            ioError("checksum", () -> CheckpointIO.load(damaged, definition));
+            Files.write(damaged, Arrays.copyOf(bytes, 10));
+            ioError("Truncated", () -> CheckpointIO.load(damaged, definition));
+            ioError("different machine", () -> CheckpointIO.load(path, program("q0 _ accept _ S")));
+            ioError("cell count", () -> CheckpointIO.load(path, definition, new CheckpointIO.Limits(100_000, 1)));
+            ioError("byte limit", () -> CheckpointIO.load(path, definition, new CheckpointIO.Limits(128, 100)));
+            // Rule map insertion order must not change the definition fingerprint.
+            var original = program("q0 1 accept 1 S", "q0 _ reject _ S");
+            var reordered = program("q0 _ reject _ S", "q0 1 accept 1 S");
+            check(Arrays.equals(CheckpointIO.fingerprint(original), CheckpointIO.fingerprint(reordered)), "Stable fingerprint");
+            var branchA = program("q0 _ reject _ S", "q0 _ accept 1 S");
+            var branchB = program("q0 _ accept 1 S", "q0 _ reject _ S");
+            check(!Arrays.equals(CheckpointIO.fingerprint(branchA), CheckpointIO.fingerprint(branchB)), "Alternative order is significant");
+            var extreme = new Checkpoint(original, "q0", 3, Status.RUNNING,
+                    List.of(new TapeSnapshot(Long.MIN_VALUE, Map.of(Long.MIN_VALUE, '\u0000', Long.MAX_VALUE, 'Z'))));
+            CheckpointIO.save(path, extreme);
+            eq(extreme, CheckpointIO.load(path, original));
+            // Invalid version with a valid checksum exercises format validation.
+            byte[] invalid = Files.readAllBytes(path);
+            invalid[7] = 2;
+            try {
+                var digest = java.security.MessageDigest.getInstance("SHA-256");
+                digest.update(invalid, 0, invalid.length - 32);
+                System.arraycopy(digest.digest(), 0, invalid, invalid.length - 32, 32);
+            } catch (java.security.NoSuchAlgorithmException e) { throw new AssertionError(e); }
+            Files.write(damaged, invalid);
+            ioError("version", () -> CheckpointIO.load(damaged, original));
+        } finally {
+            Files.deleteIfExists(path);
+            Files.deleteIfExists(damaged);
+            Files.deleteIfExists(directory);
+        }
+    }
+
+    private static void storedProgramModel() throws IOException {
+        var vm = new StoredProgramMachine(StoredProgramAssembler.assemble(
+                Files.readAllLines(Path.of("examples/increment.vm"))), 8);
+        eq(StoredProgramMachine.Status.LIMIT, vm.run(2).status());
+        eq(42L, vm.accumulator());
+        eq(StoredProgramMachine.Status.HALTED, vm.run(2).status());
+        eq(42L, vm.word(4));
+        eq(4L, vm.steps());
+        var loop = new StoredProgramMachine(StoredProgramAssembler.assemble(List.of("loop: JMP loop")), 1);
+        eq(StoredProgramMachine.Status.LIMIT, loop.run(5).status());
+        eq(5L, loop.steps());
+        eq(0, loop.pc());
+        var modify = new StoredProgramMachine(StoredProgramAssembler.assemble(
+                List.of("LOAD haltWord", "STORE patch", "JMP patch", "patch: LDI 42", "haltWord: .word 0")), 5);
+        eq(StoredProgramMachine.Status.HALTED, modify.run(10).status());
+        eq(0L, modify.word(3));
+        eq(4L, modify.steps());
+        var divide = new StoredProgramMachine(StoredProgramAssembler.assemble(
+                List.of("LDI 7", "DIV zero", "HALT", "zero: .word 0")), 4);
+        divide.step();
+        var before = divide.memory();
+        eq(StoredProgramMachine.Status.FAULT, divide.step());
+        eq(7L, divide.accumulator());
+        eq(1, divide.pc());
+        eq(1L, divide.steps());
+        check(Arrays.equals(before, divide.memory()), "Fault is atomic");
+        var overflow = new StoredProgramMachine(StoredProgramAssembler.assemble(
+                List.of("LOAD max", "ADD one", "HALT", "max: .word 9223372036854775807", "one: .word 1")), 5);
+        eq(StoredProgramMachine.Status.FAULT, overflow.run(10).status());
+        eq(Long.MAX_VALUE, overflow.accumulator());
+        eq(1L, overflow.steps());
+        var jump = new StoredProgramMachine(StoredProgramAssembler.assemble(List.of("JMP 99")), 1);
+        eq(StoredProgramMachine.Status.FAULT, jump.step());
+        eq(0L, jump.steps());
+        error(IllegalArgumentException.class, "Duplicate", () -> StoredProgramAssembler.assemble(List.of("a: HALT", "a: HALT")));
+        error(IllegalArgumentException.class, "Unknown label", () -> StoredProgramAssembler.assemble(List.of("JMP nowhere")));
+        var arithmetic = new StoredProgramMachine(StoredProgramAssembler.assemble(List.of(
+                "LDI 2", "MUL three", "SUB one", "MOD three", "SUB two", "JZ zero",
+                "LDI -1", "JNEG fail", "zero: LDI 7", "HALT", "fail: LDI -9", "HALT",
+                "three: .word 3", "one: .word 1", "two: .word 2")), 15);
+        eq(StoredProgramMachine.Status.HALTED, arithmetic.run(30).status());
+        eq(7L, arithmetic.accumulator());
+        var negative = new StoredProgramMachine(StoredProgramAssembler.assemble(
+                List.of("LDI -1", "JNEG target", "LDI 9", "target: HALT")), 4);
+        eq(StoredProgramMachine.Status.HALTED, negative.run(10).status());
+        eq(-1L, negative.accumulator());
+        eq(3L, negative.steps());
+        var illegal = new StoredProgramMachine(new long[]{-1L}, 1);
+        eq(StoredProgramMachine.Status.FAULT, illegal.step());
+        eq(0L, illegal.steps());
+        var fallthrough = new StoredProgramMachine(StoredProgramAssembler.assemble(List.of("LDI 1")), 1);
+        eq(StoredProgramMachine.Status.RUNNING, fallthrough.step());
+        eq(StoredProgramMachine.Status.FAULT, fallthrough.step());
+        eq(1L, fallthrough.steps());
+        long min = -(1L << 55), max = (1L << 55) - 1;
+        for (var opcode : StoredProgramMachine.Opcode.values()) {
+            for (long operand : new long[]{min, -1, 0, 1, max}) {
+                var instruction = new StoredProgramMachine.Instruction(opcode, operand);
+                eq(instruction, StoredProgramMachine.Instruction.decode(instruction.encode()));
+            }
+        }
+        error(IllegalArgumentException.class, "56 bits", () ->
+                new StoredProgramMachine.Instruction(StoredProgramMachine.Opcode.LDI, max + 1));
+        var increment = example("increment");
+        for (int n = 0; n < 256; n++) {
+            var comparison = ModelComparison.increment(increment, Integer.toBinaryString(n), 100);
+            check(comparison.equivalent(), "Equivalent increment: " + n);
+            eq(n + 1L, comparison.storedOutput());
+            eq(4L, comparison.instructions());
+        }
+        check(!ModelComparison.increment(increment, "111", 1).equivalent(), "Incomplete computation is not equivalence");
+        error(IllegalArgumentException.class, "binary", () -> ModelComparison.increment(increment, "ABC", 100));
     }
 
     private static void cli() {

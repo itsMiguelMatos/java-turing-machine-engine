@@ -74,16 +74,15 @@ public final class Engine {
     /** Sparse, bidirectional tape. Blank cells do not occupy storage. */
     public static final class Tape {
         private static final int MAX_RENDER = 1_000_000;
-        private final NavigableMap<Long, Character> cells = new TreeMap<>();
+        private PagedCells cells = new PagedCells();
         private long head;
 
-        public char read() { return cells.getOrDefault(head, BLANK); }
+        public char read() { return cells.read(head); }
         public long head() { return head; }
         public int nonBlankCells() { return cells.size(); }
 
         public void write(char symbol) {
-            if (symbol == BLANK) cells.remove(head);
-            else cells.put(head, symbol);
+            cells.write(head, symbol);
         }
 
         public void move(Move move) { head = move.apply(head); }
@@ -97,30 +96,29 @@ public final class Engine {
             long last = Math.addExact(start, length - 1L);
             char[] result = new char[length];
             Arrays.fill(result, BLANK);
-            cells.subMap(start, true, last, true).forEach((address, symbol) ->
-                    result[(int) (address - start)] = symbol);
+            cells.render(start, last, result);
             return new String(result);
         }
 
         public Tape copy() {
             var copy = new Tape();
-            copy.cells.putAll(cells);
+            copy.cells = cells.copy();
             copy.head = head;
             return copy;
         }
 
-        public Map<Long, Character> cells() { return Map.copyOf(cells); }
+        public Map<Long, Character> cells() { return cells.snapshot(); }
 
         public String contents() {
-            if (cells.isEmpty()) return "";
+            if (cells.size() == 0) return "";
             long span;
             try {
-                span = Math.subtractExact(cells.lastKey(), cells.firstKey());
+                span = Math.subtractExact(cells.lastAddress(), cells.firstAddress());
             } catch (ArithmeticException e) {
                 throw new IllegalStateException("Tape span exceeds rendering limit", e);
             }
             if (span >= MAX_RENDER) throw new IllegalStateException("Tape span exceeds rendering limit");
-            return window(cells.firstKey(), (int) span + 1);
+            return window(cells.firstAddress(), (int) span + 1);
         }
     }
 
@@ -139,13 +137,16 @@ public final class Engine {
 
     public static final class Machine {
         private final Definition def;
+        private final CompiledProgram program;
+        private final char[] readBuffer;
+        private int stateId;
         private final List<Tape> tapes;
         private final int historyCapacity;
         private String state;
         private long steps;
         private Status status = Status.RUNNING;
         private Transition lastTransition;
-        private record Undo(String state, List<Character> old, List<Move> moves) {}
+        private record Undo(String state, int stateId, char[] old, List<Move> moves) {}
         private final Deque<Undo> history = new ArrayDeque<>();
 
         /** Legacy behavior: retain all reversible transitions. */
@@ -155,11 +156,22 @@ public final class Engine {
 
         /** A capacity of zero disables the undo journal; oldest entries are evicted first. */
         public Machine(Definition definition, String input, int historyCapacity) {
-            def = Objects.requireNonNull(definition);
+            this(CompiledProgram.compile(definition), input, historyCapacity);
+        }
+
+        static Machine fromCompiled(CompiledProgram program, String input, int historyCapacity) {
+            return new Machine(program, input, historyCapacity);
+        }
+
+        private Machine(CompiledProgram program, String input, int historyCapacity) {
+            this.program = Objects.requireNonNull(program);
+            def = program.definition();
+            readBuffer = new char[def.tapes()];
             Objects.requireNonNull(input);
             if (historyCapacity < 0) throw new IllegalArgumentException("Negative history capacity");
             this.historyCapacity = historyCapacity;
             state = def.start();
+            stateId = program.stateId(state);
             tapes = new ArrayList<>(def.tapes());
             for (int i = 0; i < def.tapes(); i++) tapes.add(new Tape());
             Tape first = tapes.getFirst();
@@ -187,39 +199,41 @@ public final class Engine {
             Objects.requireNonNull(checkpoint);
             var machine = new Machine(checkpoint.definition(), "", historyCapacity);
             machine.state = checkpoint.state();
+            machine.stateId = machine.program.stateId(machine.state);
             machine.steps = checkpoint.steps();
             machine.status = checkpoint.status();
             for (int i = 0; i < machine.tapes.size(); i++) {
                 var snapshot = checkpoint.tapes().get(i);
                 var tape = machine.tapes.get(i);
                 tape.head = snapshot.head();
-                tape.cells.putAll(snapshot.cells());
+                snapshot.cells().forEach(tape.cells::write);
             }
             return machine;
         }
         public Optional<Transition> lastTransition() { return Optional.ofNullable(lastTransition); }
 
-        private List<Character> read() {
-            var symbols = new ArrayList<Character>(tapes.size());
-            for (var tape : tapes) symbols.add(tape.read());
-            return symbols;
-        }
-
-        private List<Rule> choices(List<Character> symbols) {
-            return def.rules().getOrDefault(new Key(state, symbols), List.of());
+        private CompiledProgram.Entry select() {
+            for (int i = 0; i < tapes.size(); i++) readBuffer[i] = tapes.get(i).read();
+            return program.lookup(stateId, readBuffer);
         }
 
         public List<Rule> choices() {
-            return status == Status.RUNNING ? choices(read()) : List.of();
+            return status == Status.RUNNING ? select().rules() : List.of();
         }
 
         public Status step(int choice) {
             if (status != Status.RUNNING) return status;
-            var read = read();
-            return apply(read, choices(read), choice, true);
+            return apply(select(), choice, true);
         }
 
-        private Status apply(List<Character> read, List<Rule> choices, int choice, boolean trace) {
+        private List<Character> readSnapshot() {
+            var symbols = new ArrayList<Character>(readBuffer.length);
+            for (char symbol : readBuffer) symbols.add(symbol);
+            return symbols;
+        }
+
+        private Status apply(CompiledProgram.Entry entry, int choice, boolean trace) {
+            var choices = entry.rules();
             if (choices.isEmpty()) {
                 status = Status.UNDEFINED;
                 lastTransition = null;
@@ -233,17 +247,18 @@ public final class Engine {
             List<Long> before = trace ? heads() : List.of();
             if (historyCapacity > 0) {
                 if (history.size() == historyCapacity) history.removeFirst();
-                history.addLast(new Undo(state, List.copyOf(read), rule.moves()));
+                history.addLast(new Undo(state, stateId, readBuffer.clone(), rule.moves()));
             }
             for (int i = 0; i < tapes.size(); i++) {
                 var tape = tapes.get(i);
-                if (!read.get(i).equals(rule.write().get(i))) tape.write(rule.write().get(i));
+                if (readBuffer[i] != rule.write().get(i)) tape.write(rule.write().get(i));
                 tape.move(rule.moves().get(i));
             }
             state = rule.next();
+            stateId = entry.destination(choice);
             steps = nextStep;
-            status = def.statusOf(state);
-            lastTransition = trace ? new Transition(steps, previousState, state, choice, read,
+            status = program.statusOf(stateId);
+            lastTransition = trace ? new Transition(steps, previousState, state, choice, readSnapshot(),
                     rule.write(), rule.moves(), before, heads(), status) : null;
             return status;
         }
@@ -263,9 +278,10 @@ public final class Engine {
             for (int i = 0; i < tapes.size(); i++) {
                 var tape = tapes.get(i);
                 tape.move(previous.moves().get(i).reverse());
-                tape.write(previous.old().get(i));
+                tape.write(previous.old()[i]);
             }
             state = previous.state();
+            stateId = previous.stateId();
             status = Status.RUNNING;
             steps--;
             lastTransition = null;
@@ -276,11 +292,10 @@ public final class Engine {
         public Status run(long limit) {
             if (limit < 0) throw new IllegalArgumentException("Negative transition limit");
             for (long i = 0; i < limit && status == Status.RUNNING; i++) {
-                var read = read();
-                var choices = choices(read);
-                if (choices.size() > 1) throw new IllegalStateException("Use search for nondeterminism");
+                var entry = select();
+                if (entry.rules().size() > 1) throw new IllegalStateException("Use search for nondeterminism");
                 // Skip per-step debug records in continuous execution.
-                apply(read, choices, 0, false);
+                apply(entry, 0, false);
             }
             return status == Status.RUNNING ? Status.LIMIT : status;
         }
@@ -300,22 +315,22 @@ public final class Engine {
                     return new RunReport(Status.LIMIT, RunStopReason.CELL_LIMIT, executed, occupied);
                 if (executed >= options.maxTransitions())
                     return new RunReport(Status.LIMIT, RunStopReason.TRANSITION_LIMIT, executed, occupied);
-                var read = read();
-                var alternatives = choices(read);
+                var entry = select();
+                var alternatives = entry.rules();
                 if (alternatives.size() > 1) throw new IllegalStateException("Use search for nondeterminism");
                 if (alternatives.isEmpty()) {
-                    apply(read, alternatives, 0, false);
+                    apply(entry, 0, false);
                     break;
                 }
                 long nextOccupied = occupied;
                 var rule = alternatives.getFirst();
                 for (int i = 0; i < tapes.size(); i++) {
-                    if (read.get(i) == BLANK && rule.write().get(i) != BLANK) nextOccupied++;
-                    else if (read.get(i) != BLANK && rule.write().get(i) == BLANK) nextOccupied--;
+                    if (readBuffer[i] == BLANK && rule.write().get(i) != BLANK) nextOccupied++;
+                    else if (readBuffer[i] != BLANK && rule.write().get(i) == BLANK) nextOccupied--;
                 }
                 if (nextOccupied > options.maxNonBlankCells())
                     return new RunReport(Status.LIMIT, RunStopReason.CELL_LIMIT, executed, occupied);
-                apply(read, alternatives, 0, false);
+                apply(entry, 0, false);
                 occupied = nextOccupied;
                 executed++;
             }
@@ -401,4 +416,14 @@ public final class Engine {
     public static SearchReport search(Definition definition, String input, SearchOptions options) {
         return ConfigurationSearch.search(definition, input, options);
     }
+
+    /**
+     * Compute sibling successors concurrently, committing them in the original BFS order.
+     * One worker is identical to sequential search; no more than 64 workers are allowed.
+     */
+    public static SearchReport searchParallel(Definition definition, String input,
+                                              SearchOptions options, int workers) {
+        return ConfigurationSearch.searchParallel(definition, input, options, workers);
+    }
+
 }

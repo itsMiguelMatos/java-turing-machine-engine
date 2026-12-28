@@ -2,7 +2,7 @@
 
 <p align="center"><a href="README.md"><img src="docs/lang-en-pt.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-pt.svg" alt="Português (Brasil)" width="160"></a></p>
 
-`Java 21` · `Maven` · `Teoria da Computação` · `v0.2.0`
+`Java 21` · `Maven` · `Teoria da Computação` · `v0.3.0`
 
 [![Java engine CI](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml)
 
@@ -59,7 +59,7 @@ $$
 
 Em [Engine.java](src/main/java/turing/Engine.java), essa relação é representada pelos records Key e Rule. A chave contém o estado e a lista de símbolos lidos. A regra contém o próximo estado, os símbolos a escrever e os movimentos.
 
-O HashMap associa cada chave a uma lista de regras. Uma lista permite representar alternativas não determinísticas. Para várias fitas, a leitura é realizada antes das escritas, garantindo que a escolha da regra considere a configuração anterior completa.
+A definição imutável associa cada chave a uma lista de regras. Durante a execução, o compilador converte estados em identificadores numéricos e consulta vetores primitivos de símbolos. Uma lista permite representar alternativas não determinísticas. Para várias fitas, a leitura é realizada antes das escritas, garantindo que a escolha da regra considere a configuração anterior completa.
 
 ![Execução de uma transição](docs/tape-transition-pt.svg)
 
@@ -71,7 +71,7 @@ O método Machine.step, quando o histórico está habilitado, registra os símbo
 
 Uma fita teoricamente ilimitada não cabe em um array de tamanho fixo. Além disso, o cabeçote pode atravessar o endereço zero e visitar posições negativas.
 
-A implementação usa um TreeMap com endereços do tipo long. Somente células não vazias são armazenadas:
+A fita mutável indexa páginas alocadas de 256 células por endereços do tipo long. Páginas esparsas usam offsets ordenados; páginas mais ocupadas passam a usar arrays densos e voltam ao modo esparso quando a ocupação cai. A busca continua usando a árvore AVL persistente.
 
 ```text
 Endereço     -3   -2   -1    0    1    2    3
@@ -82,7 +82,7 @@ Entradas armazenadas: {-2: A, 0: 1, 1: 0, 3: B}
 
 Uma leitura de endereço ausente retorna branco. Escrever branco remove a entrada. Mover o cabeçote altera apenas seu endereço; não é necessário reservar uma célula nova.
 
-Com n células armazenadas, a leitura ou escrita custa O(log n). Para k fitas de tamanho comparável, as operações de fita de uma transição custam O(k log n). Essa análise não inclui a renderização, a consulta da regra ou a alocação do histórico.
+Com p páginas alocadas, a leitura ou escrita custa O(log(p + 1)) na indexação de páginas, além de trabalho limitado dentro de uma página de 256 células. Para k fitas comparáveis, as operações de memória custam O(k log(p + 1)), mais o trabalho interno limitado. Essa análise não inclui a renderização, a consulta da regra ou a alocação do histórico.
 
 O espaço de endereçamento é finito na implementação, pois long possui limites. A fita é uma aproximação computacional da fita matemática.
 
@@ -170,12 +170,51 @@ var run = bounded.runBounded(new Engine.RunOptions(100, 8));
 System.out.println(run.reason());
 ```
 
+### Laboratório de arquiteturas
+
+```sh
+# Construção paralela de sucessores, preservando a ordem e os orçamentos da BFS
+java -jar target/engine.jar examples/branching.tm "" 100 parallel-search 500 2000 4
+
+# Salvar após três transições e continuar em outro processo
+java -jar target/engine.jar checkpoint examples/increment.tm 1011 3 salvo.tmcp
+java -jar target/engine.jar resume examples/increment.tm salvo.tmcp 100
+
+# Executar a ISA didática e comparar o incremento binário
+java -jar target/engine.jar vm examples/increment.vm
+java -jar target/engine.jar compare-increment examples/increment.tm 1011 100
+```
+
+A VM inspirada em Von Neumann tem palavras de 64 bits, acumulador, contador de programa
+e memória compartilhada entre código e dados. Sua ISA é autoral e didática. A comparação
+valida o resultado numérico de um incremento binário numa faixa limitada, não traduz
+programas arbitrários nem equipara o custo de cada instrução ao de uma transição de Turing.
+
+Os checkpoints em disco têm formato versionado e checksum SHA-256, ligado à definição da
+máquina por uma impressão digital canônica. O histórico de undo e a depuração não são
+gravados. A API permite configurar limites de bytes do arquivo e células carregadas.
+Na busca paralela, somente sucessores irmãos são calculados em lotes; o coordenador
+preserva a ordem, as métricas e o caminho da BFS sequencial. Ramos estreitos podem não
+se beneficiar da sobrecarga de threads.
+
+```java
+var compiled = CompiledProgram.compile(definition);
+var machine = compiled.newMachine("1011", 0);
+machine.run(3);
+CheckpointIO.save(Path.of("salvo.tmcp"), machine.checkpoint());
+var restored = Engine.Machine.resume(CheckpointIO.load(Path.of("salvo.tmcp"), definition), 0);
+var parallel = Engine.searchParallel(definition, "1011",
+        new Engine.SearchOptions(100, 500, 2000), 4);
+```
+
+[Especificação das novas arquiteturas, formato binário e benchmarks](docs/ARCHITECTURE.md).
+
 ### Testes e desempenho
 
 O comando `mvn clean verify` executa o JUnit, incluindo a suíte ampliada de regressão.
 Sem Maven, em um JDK 21, use `bash scripts/verify.sh` (Linux, macOS ou Git Bash).
 O script compila o motor com avisos estritos e executa verificações determinísticas,
-aleatórias e exaustivas. A suíte independente passou por 85.272 verificações no ambiente de desenvolvimento; a execução Maven/JUnit fica a cargo do CI.
+aleatórias e exaustivas. A suíte independente passou por 142.382 verificações no ambiente de desenvolvimento; a execução Maven/JUnit fica a cargo do CI.
 
 Após compilar com Maven, execute o benchmark local:
 
@@ -191,11 +230,25 @@ Para isolar a busca que grava uma nova célula por configuração:
 java -Xms128m -Xmx512m -cp "target/classes:target/test-classes" turing.SearchWriteBenchmark 1500
 ```
 
-Consulte o [método e resultado do benchmark comparativo](docs/ENGINE.md#write-heavy-search-benchmark).
+Consulte o [benchmark comparativo da AVL persistente](docs/ENGINE.md#write-heavy-search-benchmark) e os [resultados locais da versão 0.3](docs/ARCHITECTURE.md#local-smoke-timings).
+
+O perfil opcional JMH oferece benchmarks com forks e medição de alocações:
+
+```sh
+mvn -Pjmh -DskipTests package
+java -jar target/engine-benchmarks.jar -prof gc
+```
+
+A métrica JMH é lotes por segundo (cada lote executa o número de transições parametrizado).
+O motor normal não depende das bibliotecas JMH.
 
 | Arquivo | Responsabilidade |
 | :--- | :--- |
 | [Engine.java](src/main/java/turing/Engine.java) | Fita, transições, estados, reversão e busca |
+| [CompiledProgram.java](src/main/java/turing/CompiledProgram.java) | Estados numéricos e vetores de leitura sem alocação de chaves |
+| [PagedCells.java](src/main/java/turing/PagedCells.java) | Páginas de memória adaptativas |
+| [CheckpointIO.java](src/main/java/turing/CheckpointIO.java) | Checkpoints versionados e carregamento limitado |
+| [StoredProgramMachine.java](src/main/java/turing/StoredProgramMachine.java) | CPU independente de programa armazenado |
 | [PersistentCells.java](src/main/java/turing/PersistentCells.java) | Árvore AVL esparsa persistente e compartilhamento estrutural |
 | [ConfigurationSearch.java](src/main/java/turing/ConfigurationSearch.java) | Grafo de configurações, BFS, ciclos e reconstrução |
 | [ProgramParser.java](src/main/java/turing/ProgramParser.java) | Parser com diagnóstico por linha |

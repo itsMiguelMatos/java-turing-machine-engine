@@ -5,7 +5,11 @@
 | Component | Responsibility |
 | --- | --- |
 | `Engine.Definition` | Immutable transition table and arity invariants |
-| `Engine.Tape` | Sparse, signed-address tape; ordered range rendering |
+| `Engine.Tape` | Adaptive paged, signed-address tape; ordered range rendering |
+| `CompiledProgram` | Immutable state IDs and primitive read-vector lookup |
+| `PagedCells` | Mutable sparse/dense page storage |
+| `CheckpointIO` | Versioned disk checkpoint codec |
+| `StoredProgramMachine` | Independent stored-program accumulator ISA |
 | `Engine.Machine` | Transition execution and reversible debugging |
 | `PersistentCells` | Immutable sparse AVL tree with structural sharing |
 | `ConfigurationSearch` | Canonical immutable configurations and BFS |
@@ -19,15 +23,12 @@ A transition reads every head before selecting a rule. The engine validates the 
 counter and every next head before mutation. It saves previous symbols (if undo is enabled),
 writes only changed symbols, moves the heads, and advances the control state.
 
-The normal run loop performs one symbol-vector lookup per transition and skips construction of
-debug trace records. The step API exposes the last transition through `lastTransition()`.
+The normal run loop performs one primitive symbol-vector lookup per transition using a reusable read buffer, and skips construction of debug trace records. The compiled program resolves state names once and stores exact read keys in per-state open-addressed tables. The step API exposes the last transition through `lastTransition()`.
 Undo restores the previous symbols, positions and control state. The journal capacity defaults
 to historical unlimited behavior (up to Java's collection limits); an explicitly bounded
 journal retains recent transitions only. Capacity zero disables it.
 
-The tape is a TreeMap of nonblank cells. A window performs a range traversal and fills gaps
-with underscores: O(log n + w + z), where n is occupied cells, w is window width and z is
-occupied cells in that interval. Rendering is limited to 1,000,000 characters; the CLI falls
+The mutable tape uses a TreeMap of adaptive 256-cell pages. A window traverses the relevant page range and fills gaps with underscores: O(log(p + 1) + w + 256r) for p allocated pages, window width w and r allocated pages intersecting the window. Rendering is limited to 1,000,000 characters; the CLI falls
 back to a small head-centered window for widely separated cells.
 
 `Machine.runBounded(RunOptions)` adds a per-call transition budget and a nonblank-cell
@@ -93,7 +94,7 @@ The existing two-argument `SearchOptions` constructor and legacy search overload
 their unlimited rule-attempt budget. The `SearchReport` constructor with seven arguments
 is kept for source compatibility; reports built by the engine include the actual count.
 The record shapes changed (recompile clients and review exhaustive enum switches).
-The CLI defaults to a finite rule-attempt budget; supply the optional sixth argument to override it.
+The CLI defaults to a finite rule-attempt budget; supply the optional sixth argument to override it. Version 0.3 also supports a bounded pool computing sibling successors in parallel without changing the coordinator’s ordering. See [architecture details](ARCHITECTURE.md).
 
 ## Write-heavy search benchmark
 

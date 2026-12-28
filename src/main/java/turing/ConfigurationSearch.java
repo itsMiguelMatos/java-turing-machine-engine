@@ -1,6 +1,7 @@
 package turing;
 
 import java.util.*;
+import java.util.concurrent.*;
 import static turing.Engine.*;
 
 /**
@@ -20,18 +21,19 @@ final class ConfigurationSearch {
         }
     }
 
-    private record Configuration(String state, List<TapeState> tapes) {
-        List<Rule> choices(Definition def) {
-            var key = new Key(state, tapes.stream().map(TapeState::read).toList());
-            return def.rules().getOrDefault(key, List.of());
+    private record Configuration(int state, List<TapeState> tapes) {
+        CompiledProgram.Entry choices(CompiledProgram program, char[] read) {
+            for (int i = 0; i < tapes.size(); i++) read[i] = tapes.get(i).read();
+            return program.lookup(state, read);
         }
 
-        Configuration successor(Rule rule) {
+        Configuration successor(CompiledProgram.Entry entry, int choice) {
+            var rule = entry.rules().get(choice);
             var next = new ArrayList<TapeState>(tapes.size());
             for (int i = 0; i < tapes.size(); i++) {
                 next.add(tapes.get(i).successor(rule.write().get(i), rule.moves().get(i)));
             }
-            return new Configuration(rule.next(), List.copyOf(next));
+            return new Configuration(entry.destination(choice), List.copyOf(next));
         }
     }
 
@@ -50,7 +52,20 @@ final class ConfigurationSearch {
     }
 
     static SearchReport search(Definition def, String input, SearchOptions options) {
-        Objects.requireNonNull(def);
+        return search(def, input, options, null, 1);
+    }
+
+    static SearchReport searchParallel(Definition def, String input, SearchOptions options, int workers) {
+        if (workers < 1 || workers > 64) throw new IllegalArgumentException("Workers must be between 1 and 64");
+        if (workers == 1) return search(def, input, options);
+        try (var pool = Executors.newFixedThreadPool(workers)) {
+            return search(def, input, options, pool, workers);
+        }
+    }
+
+    private static SearchReport search(Definition def, String input, SearchOptions options,
+                                       ExecutorService pool, int workers) {
+        var program = CompiledProgram.compile(def);
         Objects.requireNonNull(input);
         Objects.requireNonNull(options);
         var cells = PersistentCells.EMPTY;
@@ -60,7 +75,8 @@ final class ConfigurationSearch {
         var tapes = new ArrayList<TapeState>(def.tapes());
         tapes.add(new TapeState(0, cells));
         for (int i = 1; i < def.tapes(); i++) tapes.add(new TapeState(0, PersistentCells.EMPTY));
-        var initial = new Configuration(def.start(), List.copyOf(tapes));
+        var initial = new Configuration(program.stateId(def.start()), List.copyOf(tapes));
+        char[] read = new char[def.tapes()];
         var ids = new HashMap<Configuration, Integer>();
         var nodes = new ArrayList<Node>();
         ids.put(initial, 0);
@@ -74,39 +90,48 @@ final class ConfigurationSearch {
         while (expanded < nodes.size() && expanded < options.maxExpanded()) {
             int currentId = expanded++;
             var current = nodes.get(currentId);
-            var status = def.statusOf(current.config.state());
+            var status = program.statusOf(current.config.state());
             if (status == Status.ACCEPTED) {
                 var path = new ArrayList<Integer>();
                 for (var node = current; node.parent >= 0; node = nodes.get(node.parent)) {
                     path.add(node.choice);
                 }
                 Collections.reverse(path);
-                var witness = new Machine(def, input);
+                var witness = program.newMachine(input, Integer.MAX_VALUE);
                 for (int choice : path) witness.step(choice);
                 return new SearchReport(Status.ACCEPTED, StopReason.ACCEPTING_PATH, expanded,
                         nodes.size(), peakFrontier, path, witness, transitionsExamined);
             }
             if (status == Status.REJECTED) continue;
-            var rules = current.config.choices(def);
-            for (int choice = 0; choice < rules.size(); choice++) {
-                if (transitionsExamined >= options.maxTransitions()) {
+            var entry = current.config.choices(program, read);
+            int ruleCount = entry.rules().size();
+            for (int choice = 0; choice < ruleCount;) {
+                long remaining = options.maxTransitions() - transitionsExamined;
+                if (remaining == 0) {
                     return report(Status.LIMIT, StopReason.TRANSITION_LIMIT, expanded, nodes,
                             Math.max(peakFrontier, nodes.size() - expanded), transitionsExamined);
                 }
-                transitionsExamined++;
-                var next = current.config.successor(rules.get(choice));
-                Integer target = ids.get(next);
-                if (target == null) {
-                    if (nodes.size() >= options.maxDiscovered()) {
-                        discoveryLimited = true;
-                        continue;
+                int batch = (int) Math.min(remaining, Math.min(workers, ruleCount - choice));
+                // Workers construct immutable successors only. The coordinator commits
+                // results in rule order, preserving BFS parents, budgets and witnesses.
+                List<Configuration> nextBatch = batch == 1 ? null
+                        : successors(pool, current.config, entry, choice, batch);
+                for (int i = 0; i < batch; i++, choice++) {
+                    transitionsExamined++;
+                    var next = nextBatch == null ? current.config.successor(entry, choice) : nextBatch.get(i);
+                    Integer target = ids.get(next);
+                    if (target == null) {
+                        if (nodes.size() >= options.maxDiscovered()) {
+                            discoveryLimited = true;
+                            continue;
+                        }
+                        target = nodes.size();
+                        ids.put(next, target);
+                        nodes.add(new Node(next, currentId, choice));
                     }
-                    target = nodes.size();
-                    ids.put(next, target);
-                    nodes.add(new Node(next, currentId, choice));
+                    current.successors.add(target);
+                    nodes.get(target).incoming++;
                 }
-                current.successors.add(target);
-                nodes.get(target).incoming++;
             }
             peakFrontier = Math.max(peakFrontier, nodes.size() - expanded);
         }
@@ -122,6 +147,28 @@ final class ConfigurationSearch {
             return report(Status.LIMIT, StopReason.REACHABLE_CYCLE, expanded, nodes, peakFrontier, transitionsExamined);
         }
         return report(Status.REJECTED, StopReason.EXHAUSTED, expanded, nodes, peakFrontier, transitionsExamined);
+    }
+
+    private static List<Configuration> successors(ExecutorService pool, Configuration config,
+                                                   CompiledProgram.Entry entry, int start, int count) {
+        var tasks = new ArrayList<Callable<Configuration>>(count);
+        for (int i = 0; i < count; i++) {
+            int choice = start + i;
+            tasks.add(() -> config.successor(entry, choice));
+        }
+        try {
+            var futures = pool.invokeAll(tasks);
+            var result = new ArrayList<Configuration>(count);
+            for (var future : futures) result.add(future.get());
+            return result;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Parallel search interrupted", e);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException runtime) throw runtime;
+            if (e.getCause() instanceof Error error) throw error;
+            throw new IllegalStateException("Parallel search failed", e.getCause());
+        }
     }
 
     private static boolean containsCycle(List<Node> nodes) {
