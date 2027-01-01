@@ -52,12 +52,26 @@ jobs:
             Copy-Item target\engine.jar, INICIAR.bat, TERMINAL.bat, README.md, README.pt-BR.md -Destination $destination
             Copy-Item examples, docs -Recurse -Destination $destination
           }
-          & jlink --add-modules java.desktop --strip-debug --no-header-files --no-man-pages --output staging\portable\runtime
+          & jlink --add-modules java.desktop,jdk.httpserver --strip-debug --no-header-files --no-man-pages --output staging\portable\runtime
           if ($LASTEXITCODE -ne 0) { throw 'jlink failed' }
           Push-Location staging\portable
           try {
             $result = & .\runtime\bin\java.exe -jar engine.jar examples/increment.tm 1011 100
             if ($LASTEXITCODE -ne 0 -or ($result -join ' ') -notmatch 'ACCEPTED steps=8.*1100') { throw 'Portable smoke test failed' }
+            $log = Join-Path $env:RUNNER_TEMP 'lab-url.txt'
+            $server = Start-Process -FilePath '.\runtime\bin\java.exe' -ArgumentList '-Djava.awt.headless=true','-jar','engine.jar','lab' -PassThru -RedirectStandardOutput $log
+            try {
+              for ($i=0; $i -lt 30; $i++) {
+                Start-Sleep -Milliseconds 300
+                $line = Get-Content $log -First 1
+                if ($line -match '(http://127\.0\.0\.1:\d+/[\w-]+/)') { $url=$Matches[1]; break }
+              }
+              if (!$url) { throw 'Lab did not start' }
+              if ((Invoke-WebRequest $url).Content -notmatch 'tape-strip') { throw 'Lab UI missing' }
+              $headers = @{ Origin=([uri]$url).GetLeftPart([System.UriPartial]::Authority); 'X-Lab'='1' }
+              $trace = Invoke-RestMethod -Uri ($url+'trace') -Method Post -Headers $headers -Body "100`n1011`n`n$(Get-Content examples/increment.tm -Raw)"
+              if ($trace.status -ne 'ACCEPTED' -or $trace.trace.Count -ne 8) { throw 'Portable trace failed' }
+            } finally { if (!$server.HasExited) { Stop-Process -Id $server.Id } }
             $menuResult = @('1','','0') | & .\runtime\bin\java.exe -jar engine.jar menu
             if ($LASTEXITCODE -ne 0 -or ($menuResult -join ' ') -notmatch 'ACCEPTED steps=8') { throw 'Portable menu failed' }
           } finally { Pop-Location }

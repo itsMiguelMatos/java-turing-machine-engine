@@ -36,6 +36,7 @@ try {
         # Do not distribute test classes in the release JAR.
         Get-ChildItem (Join-Path $classes 'turing') -Filter 'RegressionSuite*.class' | Remove-Item -Force
     }
+    Copy-Item src\main\resources\lab -Recurse -Destination $classes
     $newJar = Join-Path $work 'engine.jar'
     $jarFlags = @('--create','--file',$newJar,'--main-class','turing.Main','-C',$classes,'.')
     if ($jarTool) { Invoke-Checked $jarTool.Source $jarFlags }

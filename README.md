@@ -2,13 +2,21 @@
 
 <p align="center"><a href="README.md"><img src="docs/lang-en-en.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-en.svg" alt="Português (Brasil)" width="160"></a></p>
 
-`Java 21` · `Swing` · `Theory of Computation` · `v0.4.0`
+`Java 21` · `Web Lab + Swing` · `Theory of Computation` · `v0.5.0`
 
 [![Java engine CI](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml)
 
 > The program is the transition table. The Java code is the machine that executes it.
 
 A small computational model built around a question: how much machinery is actually necessary to execute a program? The classical model has no instruction set, stack pointer or arithmetic unit: only a tape, a head and finite rules. Version 0.3 adds a separate stored-program accumulator machine to compare the two models without changing Turing semantics.
+
+## Interactive laboratory
+
+[Windows x64 portable release with Java](https://github.com/itsMiguelMatos/java-turing-machine-engine/releases/latest). Extract everything, open **INICIAR.bat** and keep the console open. The browser connects to 127.0.0.1 with no internet requirement. Copy the printed URL if needed. Stop with Ctrl+C.
+
+Increment `111` to see the carry write at address −1. Increment `1011` to obtain `1100` in eight transitions. The viewport follows the head in either direction. The mathematical tape is unbounded, while Java uses signed long addresses and finite memory.
+
+Java computes a trace and the browser replays and reverses changes. The web view supports one tape, 256 input symbols and 5,000 transitions per run. The journal displays the latest 300 filtered events. Select a rule and step at a branch. BFS searches for a shortest accepting path from the original input within independent resource limits. CPU comparison is restricted to binary increment. A budget cannot prove nontermination.
 
 ## Run it in seconds
 
@@ -20,11 +28,11 @@ A small computational model built around a question: how much machinery is actua
 | Java 21 archive | Extract the ZIP, double-click `INICIAR.bat` or use the command below | Java 21 |
 | Source ZIP | Extract, double-click `INICIAR.bat` (builds if necessary) | JDK 21; Maven optional |
 
-On Linux/macOS, from the extracted Java archive: `java -jar engine.jar gui`. Use `menu` instead of `gui` for the interactive terminal. On Windows double-click `TERMINAL.bat` for the same menu. Keep the `examples/` folder beside the JAR and run from that directory.
+On Linux/macOS, from the extracted Java archive: `java -jar engine.jar lab`. Use `menu` instead of `lab` for the interactive terminal. On Windows double-click `TERMINAL.bat` for the same menu. Keep the `examples/` folder beside the JAR and run from that directory.
 
 The release workflow packages and smoke-tests both archives on Windows and publishes a versioned GitHub Release after a successful build. The Windows archive includes an unsigned launcher and a reduced Temurin Java runtime; it is not a Windows installer. Releases contain SHA-256 checksums.
 
-### Architecture Lab
+### Swing debugger · `java -jar engine.jar gui`
 
 The desktop debugger drives the **actual Java engine**, not a separate animation:
 

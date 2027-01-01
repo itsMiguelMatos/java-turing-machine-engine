@@ -2,11 +2,21 @@
 
 <p align="center"><a href="README.md"><img src="docs/lang-en-pt.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-pt.svg" alt="Português (Brasil)" width="160"></a></p>
 
-`Java 21` · `Swing` · `Teoria da Computação` · `v0.4.0`
+`Java 21` · `Web Lab + Swing` · `Teoria da Computação` · `v0.5.0`
 
 [![Java engine CI](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml)
 
 O projeto implementa um interpretador de máquinas de Turing. Em vez de escrever um método Java para cada algoritmo, definimos as regras da máquina em um arquivo de texto. O motor permanece o mesmo, independentemente do problema que a máquina deve resolver.
+
+## Laboratório interativo
+
+**Windows x64** · [Baixar o pacote portátil com Java](https://github.com/itsMiguelMatos/java-turing-machine-engine/releases/latest). Extraia tudo, abra **INICIAR.bat** e mantenha o terminal aberto. O laboratório abre no navegador padrão, em 127.0.0.1, sem depender de internet. Se necessário, copie o endereço impresso. Encerre com Ctrl+C.
+
+A fita é bilateral. A janela acompanha o cabeçote e a linha abaixo mostra o trecho entre as células não brancas extremas. Experimente incrementar `111`. Ao propagar o vai-um, a máquina escreve na posição −1 e termina com `1000`. Com entrada `1011`, o resultado é `1100` em oito transições.
+
+O Java calcula a trajetória e o navegador reproduz as transições e desfaz alterações. A versão web aceita uma fita, até 256 símbolos de entrada e 5.000 transições por execução. O diário exibe os últimos 300 eventos filtrados. Nas bifurcações, escolha uma regra e avance manualmente. A BFS procura o menor caminho de aceitação a partir da entrada inicial, com limites de exploração independentes. A comparação usa apenas o incremento binário em faixa compatível com a CPU didática.
+
+O modelo usa fita ilimitada nos dois sentidos. A implementação usa endereços `long` e memória finita. Atingir o orçamento não implica rejeição nem prova que a execução jamais termina. Trata-se de um interpretador de tabelas, sem reivindicar a construção de uma máquina universal codificada na própria fita.
 
 ## Execute em segundos
 
@@ -18,11 +28,11 @@ O projeto implementa um interpretador de máquinas de Turing. Em vez de escrever
 | Pacote Java 21 | Extraia o ZIP e clique em `INICIAR.bat` | Java 21 |
 | Código-fonte | Extraia e clique em `INICIAR.bat`, que compila se necessário | JDK 21; Maven opcional |
 
-No Linux/macOS, abra o terminal na pasta extraída do pacote Java e execute `java -jar engine.jar gui`. Use `menu` no lugar de `gui` para o terminal interativo. No Windows, clique duas vezes em `TERMINAL.bat` para abrir o mesmo menu. Mantenha a pasta `examples/` junto ao JAR.
+No Linux/macOS, abra o terminal na pasta extraída do pacote Java e execute `java -jar engine.jar lab`. Use `menu` no lugar de `lab` para o terminal interativo. No Windows, clique duas vezes em `TERMINAL.bat` para abrir o mesmo menu. Mantenha a pasta `examples/` junto ao JAR.
 
 O workflow de distribuição gera e valida os dois pacotes no Windows e publica uma versão no GitHub Releases após um build bem-sucedido. O pacote portátil contém um runtime Temurin reduzido e um launcher sem assinatura digital; não é um instalador. As releases incluem checksums SHA-256.
 
-### Laboratório de arquitetura
+### Depurador Swing · `java -jar engine.jar gui`
 
 O debugger gráfico utiliza **o próprio motor Java**, sem uma animação independente:
 
@@ -199,7 +209,7 @@ var run = bounded.runBounded(new Engine.RunOptions(100, 8));
 System.out.println(run.reason());
 ```
 
-### Laboratório de arquiteturas
+### Depurador Swing · `java -jar engine.jar gui`s
 
 ```sh
 # Construção paralela de sucessores, preservando a ordem e os orçamentos da BFS

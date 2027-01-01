@@ -1,0 +1,2114 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TURING ENGINE — Architecture Lab</title>
+  <link rel="stylesheet" href="lab.css">
+  <style>
+    :root {
+      --paper: #EFECE4;
+      --sheet: #F8F6F0;
+      --sheet-alt: #FCFBF7;
+      --well: #E5E0D5;
+      --ink: #1A1916;
+      --graphite: #5E5A50;
+      --ink-dim: #8D877B;
+      --rule: #CFCAC0;
+      --rule-strong: #1A1916;
+      --vermilion: #C8351B;
+      --vermilion-soft: rgba(200, 53, 27, 0.09);
+      --sage: #1D6A40;
+      --sage-soft: rgba(29, 106, 64, 0.11);
+      --rust: #9B2226;
+      --rust-soft: rgba(155, 34, 38, 0.11);
+      --amber: #9A6510;
+      --amber-soft: rgba(154, 101, 16, 0.11);
+      --slate: #2B4C65;
+      --slate-soft: rgba(43, 76, 101, 0.10);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--paper);
+      color: var(--ink);
+      font-family: 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    .font-display { font-family: 'Space Grotesk', 'IBM Plex Sans', sans-serif; }
+    .font-mono-tab {
+      font-family: 'IBM Plex Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Pure moving vertical & horizontal drafting hairline lines only */
+    .bg-lines-stage {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 0;
+      background-color: var(--paper);
+    }
+
+    .bg-lines-v {
+      position: absolute;
+      inset: -180px -220px;
+      background-image:
+        repeating-linear-gradient(
+          to right,
+          rgba(26, 25, 22, 0.13) 0px,
+          rgba(26, 25, 22, 0.13) 1px,
+          transparent 1px,
+          transparent 176px
+        ),
+        repeating-linear-gradient(
+          to right,
+          rgba(26, 25, 22, 0.08) 0px,
+          rgba(26, 25, 22, 0.08) 1px,
+          transparent 1px,
+          transparent 44px
+        );
+      animation: driftVerticalLines 16s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+
+    .bg-lines-h {
+      position: absolute;
+      inset: -220px -180px;
+      background-image:
+        repeating-linear-gradient(
+          to bottom,
+          rgba(26, 25, 22, 0.13) 0px,
+          rgba(26, 25, 22, 0.13) 1px,
+          transparent 1px,
+          transparent 176px
+        ),
+        repeating-linear-gradient(
+          to bottom,
+          rgba(26, 25, 22, 0.08) 0px,
+          rgba(26, 25, 22, 0.08) 1px,
+          transparent 1px,
+          transparent 44px
+        );
+      animation: driftHorizontalLines 18s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+
+    .bg-datum-v {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 38%;
+      width: 1px;
+      background: rgba(200, 53, 27, 0.15);
+      animation: driftVerticalLines 16s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+    .bg-datum-h {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 34%;
+      height: 1px;
+      background: rgba(200, 53, 27, 0.15);
+      animation: driftHorizontalLines 18s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+
+    @keyframes driftVerticalLines {
+      0%   { transform: translate3d(-44px, 0, 0); }
+      100% { transform: translate3d(44px, 0, 0); }
+    }
+    @keyframes driftHorizontalLines {
+      0%   { transform: translate3d(0, -44px, 0); }
+      100% { transform: translate3d(0, 44px, 0); }
+    }
+
+    .bg-lines-stage.paused .bg-lines-v,
+    .bg-lines-stage.paused .bg-lines-h,
+    .bg-lines-stage.paused .bg-datum-v,
+    .bg-lines-stage.paused .bg-datum-h {
+      animation-play-state: paused;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .bg-lines-v, .bg-lines-h, .bg-datum-v, .bg-datum-h {
+        animation: none !important;
+      }
+    }
+
+    .app-shell { position: relative; z-index: 1; }
+
+    .paper-card {
+      background: rgba(248, 246, 240, 0.965);
+      border: 1px solid var(--rule-strong);
+      box-shadow: 0 2px 0 rgba(26, 25, 22, 0.08);
+    }
+
+    /* Tactile Braun-Style Push Keys */
+    .key-btn {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      background: var(--sheet-alt);
+      color: var(--ink);
+      border: 1px solid var(--ink);
+      box-shadow: 0 2px 0 var(--ink);
+      transition: transform 0.06s ease, box-shadow 0.06s ease, background-color 0.1s ease;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 12px;
+      user-select: none;
+      white-space: nowrap;
+    }
+    .key-btn:hover:not(:disabled) { background: #FFFFFF; }
+    .key-btn:active:not(:disabled) {
+      transform: translateY(2px);
+      box-shadow: 0 0 0 var(--ink);
+    }
+    .key-btn:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+      border-color: var(--rule);
+      box-shadow: 0 1px 0 var(--rule);
+    }
+    .key-btn-primary {
+      background: var(--vermilion);
+      color: #FCFBF7;
+      border-color: #821F0E;
+      box-shadow: 0 2px 0 #661709;
+    }
+    .key-btn-primary:hover:not(:disabled) { background: #D73E23; }
+    .key-btn-primary:active:not(:disabled) { box-shadow: 0 0 0 #661709; }
+    .key-btn-active {
+      background: var(--ink);
+      color: var(--sheet-alt);
+      border-color: var(--ink);
+      box-shadow: 0 1px 0 var(--ink);
+    }
+
+    /* Flat Program Selector Buttons (NO category headers) */
+    .cmd-chip {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border: 1px solid var(--rule);
+      background: var(--sheet-alt);
+      color: var(--ink);
+      cursor: pointer;
+      transition: all 0.1s ease;
+      white-space: nowrap;
+    }
+    .cmd-chip:hover {
+      border-color: var(--ink);
+      background: #FFFFFF;
+    }
+    .cmd-chip.active {
+      background: var(--ink);
+      color: var(--sheet-alt);
+      border-color: var(--ink);
+    }
+
+    .sample-chip {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 10.5px;
+      padding: 3px 8px;
+      border: 1px solid var(--rule);
+      background: var(--sheet-alt);
+      color: var(--graphite);
+      cursor: pointer;
+      transition: all 0.1s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .sample-chip:hover { border-color: var(--ink); color: var(--ink); background: #FFFFFF; }
+    .sample-chip.ok-hint { border-color: rgba(29, 106, 64, 0.45); color: var(--sage); }
+    .sample-chip.no-hint { border-color: rgba(155, 34, 38, 0.45); color: var(--rust); }
+
+    select.swiss-select {
+      appearance: none;
+      -webkit-appearance: none;
+      background-color: var(--sheet-alt);
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%231A1916' stroke-width='2.2' stroke-linecap='square'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 8px center;
+      padding-right: 26px;
+    }
+
+    input[type="range"].swiss-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 104px;
+      height: 2px;
+      background: var(--ink);
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].swiss-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 12px;
+      height: 18px;
+      background: var(--vermilion);
+      border: 1px solid var(--ink);
+      cursor: grab;
+    }
+    input[type="range"].swiss-slider::-moz-range-thumb {
+      width: 12px;
+      height: 18px;
+      background: var(--vermilion);
+      border: 1px solid var(--ink);
+      border-radius: 0;
+      cursor: grab;
+    }
+
+    /* Stationary Optical Aperture & Sliding Punched-Paper Tape */
+    .tape-stage {
+      position: relative;
+      height: 148px;
+      background: var(--well);
+      border-top: 1px solid var(--ink);
+      border-bottom: 1px solid var(--ink);
+      overflow: hidden;
+      box-shadow: inset 0 3px 8px rgba(26, 25, 22, 0.07), inset 0 -3px 8px rgba(26, 25, 22, 0.07);
+    }
+
+    .tape-strip {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      height: 120px;
+      display: flex;
+      background: var(--sheet-alt);
+      border-top: 1px solid var(--ink);
+      border-bottom: 1px solid var(--ink);
+      box-shadow: 0 2px 6px rgba(26, 25, 22, 0.08);
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+
+    .tape-cell {
+      width: 68px;
+      height: 100%;
+      flex-shrink: 0;
+      border-right: 1px dashed var(--rule);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 0;
+      cursor: pointer;
+      position: relative;
+      transition: background-color 0.12s ease;
+    }
+    .tape-cell:first-child { border-left: 1px solid var(--ink); }
+    .tape-cell:last-child { border-right: 1px solid var(--ink); }
+    .tape-cell:hover { background: #EFECE4; }
+    .tape-cell.cell-flash { animation: tapeFlash 0.3s ease-out; }
+    @keyframes tapeFlash {
+      0% { background-color: rgba(200, 53, 27, 0.22); }
+      100% { background-color: transparent; }
+    }
+
+    .sprocket-hole {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--well);
+      border: 1px solid #9B9588;
+      box-shadow: inset 0 1px 2px rgba(26, 25, 22, 0.22);
+    }
+
+    .read-reticle {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 72px;
+      height: 100%;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .reticle-frame {
+      position: absolute;
+      inset: 7px 0;
+      border-left: 2px solid var(--vermilion);
+      border-right: 2px solid var(--vermilion);
+      background: linear-gradient(180deg, rgba(200, 53, 27, 0.09) 0%, rgba(200, 53, 27, 0.02) 50%, rgba(200, 53, 27, 0.09) 100%);
+    }
+    .reticle-notch-top {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      border-left: 7px solid transparent;
+      border-right: 7px solid transparent;
+      border-top: 8px solid var(--vermilion);
+    }
+    .reticle-notch-bottom {
+      position: absolute;
+      bottom: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      border-left: 7px solid transparent;
+      border-right: 7px solid transparent;
+      border-bottom: 8px solid var(--vermilion);
+    }
+
+    .status-stamp {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      padding: 3px 8px;
+      border: 1.5px solid var(--graphite);
+      color: var(--graphite);
+      background: var(--sheet-alt);
+      text-transform: uppercase;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .status-stamp.st-accepted { border-color: var(--sage); color: var(--sage); background: var(--sage-soft); }
+    .status-stamp.st-rejected { border-color: var(--rust); color: var(--rust); background: var(--rust-soft); }
+    .status-stamp.st-running { border-color: var(--amber); color: var(--amber); background: var(--amber-soft); }
+    .status-stamp.st-warn { border-color: var(--amber); color: var(--amber); background: var(--amber-soft); }
+
+    .tab-btn {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      padding: 9px 14px;
+      color: var(--graphite);
+      border-top: 2px solid transparent;
+      border-right: 1px solid var(--rule);
+      border-bottom: 1px solid var(--ink);
+      background: var(--well);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.1s ease, color 0.1s ease;
+    }
+    .tab-btn:hover { background: #EAE6DC; color: var(--ink); }
+    .tab-btn.active {
+      background: var(--sheet);
+      color: var(--ink);
+      border-top: 2px solid var(--vermilion);
+      border-bottom: 1px solid var(--sheet);
+    }
+
+    .rule-row {
+      border-left: 3px solid transparent;
+      transition: background-color 0.1s ease;
+    }
+    .rule-row:hover { background: #EFECE4; }
+    .rule-row.rule-last { background: var(--vermilion-soft); border-left-color: var(--vermilion); }
+    .rule-row.rule-next { background: var(--slate-soft); border-left-color: var(--slate); }
+
+    .filter-chip {
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border: 1px solid var(--rule);
+      background: var(--sheet-alt);
+      color: var(--graphite);
+      cursor: pointer;
+    }
+    .filter-chip.active {
+      background: var(--ink);
+      color: var(--sheet-alt);
+      border-color: var(--ink);
+    }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: var(--well); }
+    ::-webkit-scrollbar-thumb { background: #A8A193; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--graphite); }
+
+    @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    .dot-pulse { animation: pulseDot 0.9s infinite; }
+  </style>
+</head>
+<body>
+
+  <!-- Pure moving vertical & horizontal drafting hairline lines -->
+  <div class="bg-lines-stage" id="bg-lines-stage" aria-hidden="true">
+    <div class="bg-lines-v"></div>
+    <div class="bg-lines-h"></div>
+    <div class="bg-datum-v"></div>
+    <div class="bg-datum-h"></div>
+  </div>
+
+  <input type="file" id="tm-file-input" accept=".tm,.txt" class="hidden" />
+
+  <div class="app-shell max-w-[1400px] mx-auto px-3 sm:px-6 py-4 flex flex-col gap-3.5">
+
+    <!-- HEADER (Zero logos) -->
+    <header class="flex flex-wrap items-end justify-between gap-3 pb-2.5 border-b-2 border-[#1A1916]">
+      <div>
+        <div class="font-mono-tab text-[10.5px] font-bold tracking-[0.22em] text-[#C8351B] uppercase">TURING ENGINE</div>
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <h1 class="font-display text-2xl sm:text-[28px] font-bold tracking-tight text-[#1A1916] leading-tight">Architecture Lab</h1>
+          <span class="text-xs text-[#5E5A50]" data-i18n="appSubtitle">Inspecione regras finitas, memória em fita e caminhos de execução.</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button type="button" id="btn-grid-toggle" class="key-btn !py-1.5 !px-2.5 !text-[10.5px]">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <line x1="5" y1="1" x2="5" y2="15"></line>
+            <line x1="11" y1="1" x2="11" y2="15"></line>
+            <line x1="1" y1="5" x2="15" y2="5"></line>
+            <line x1="1" y1="11" x2="15" y2="11"></line>
+          </svg>
+          <span id="grid-toggle-label" class="hidden sm:inline">Linhas</span>
+        </button>
+
+        <button type="button" id="btn-audio-toggle" class="key-btn !py-1.5 !px-2.5 !text-[10.5px]">
+          <span id="audio-icon" style="color:#C8351B">●</span>
+          <span data-i18n="audioLabel">Áudio</span>
+        </button>
+
+        <div class="relative" id="lang-switcher">
+          <button type="button" id="btn-lang" class="key-btn !py-1.5 !px-2.5 !text-[10.5px]" aria-haspopup="true">
+            <span id="lang-flag-current" class="inline-flex items-center"></span>
+            <span id="lang-code-current" class="font-bold">PT</span>
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div id="lang-menu" class="hidden absolute right-0 mt-1 w-40 bg-[#FCFBF7] border border-[#1A1916] shadow-[0_3px_0_rgba(26,25,22,0.16)] z-50"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- PRIMARY WORKBENCH -->
+    <section class="paper-card">
+
+      <!-- Top Control Strip -->
+      <div class="p-3 bg-[#E5E0D5] border-b border-[#CFCAC0] flex flex-wrap items-end justify-between gap-3">
+        <div class="flex flex-wrap items-end gap-2.5">
+          <div class="flex flex-col gap-1 min-w-[190px]">
+            <label for="program-select" class="font-mono-tab text-[9.5px] font-bold uppercase tracking-wider text-[#5E5A50]" data-i18n="experimentLabel">Experimento</label>
+            <select id="program-select" class="swiss-select border border-[#1A1916] px-2.5 py-1.5 text-xs font-semibold text-[#1A1916] focus:outline-none cursor-pointer"></select>
+          </div>
+
+          <button type="button" id="btn-open-tm" class="key-btn !py-1.5" data-i18n="openTmBtn">Abrir .tm</button>
+          <button type="button" id="btn-export-tm" class="key-btn !py-1.5" data-i18n="exportTmBtn">Exportar .tm</button>
+
+          <div id="custom-file-badge" class="hidden inline-flex items-center gap-1.5 px-2 py-1 bg-[#FCFBF7] border border-[#2B4C65] font-mono-tab text-[10.5px] text-[#2B4C65]">
+            <span id="custom-file-name"></span>
+            <button type="button" id="btn-clear-custom" class="font-bold hover:text-[#C8351B] leading-none">&times;</button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-end gap-2.5">
+          <div class="flex flex-col gap-1">
+            <label for="tape-input" class="font-mono-tab text-[9.5px] font-bold uppercase tracking-wider text-[#5E5A50]" data-i18n="inputLabel">Entrada</label>
+            <input id="tape-input" maxlength="256" type="text" value="1011" spellcheck="false" autocomplete="off"
+              class="font-mono-tab w-32 sm:w-36 bg-[#FCFBF7] border border-[#1A1916] px-2.5 py-1.5 text-xs font-bold tracking-[0.12em] text-[#1A1916] focus:outline-none focus:border-[#C8351B]" />
+          </div>
+
+          <div class="flex flex-col gap-1">
+            <label for="budget-input" class="font-mono-tab text-[9.5px] font-bold uppercase tracking-wider text-[#5E5A50]" data-i18n="budgetLabel">Limite</label>
+            <input id="budget-input" type="number" min="1" max="5000" value="100"
+              class="font-mono-tab w-20 bg-[#FCFBF7] border border-[#1A1916] px-2 py-1.5 text-xs font-bold text-right text-[#1A1916] focus:outline-none focus:border-[#C8351B]" />
+          </div>
+
+          <button type="button" id="btn-reset" class="key-btn !py-1.5" data-i18n="resetBtn">Resetar / Carregar</button>
+        </div>
+      </div>
+
+      <!-- Flat 9-Program Selector Bar (ZERO category labels) -->
+      <div class="px-3 py-2.5 bg-[#F8F6F0] border-b border-[#CFCAC0] flex flex-col gap-2">
+        <div class="flex flex-wrap items-center gap-1.5" id="command-library-strip"></div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-dashed border-[#CFCAC0]">
+          <div class="text-xs text-[#5E5A50]">
+            <strong id="cmd-desc-title" class="text-[#1A1916] font-mono-tab mr-1.5"></strong>
+            <span id="cmd-desc-text"></span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5" id="sample-chips-bar"></div>
+        </div>
+      </div>
+
+      <!-- Live Status Bar -->
+      <div class="px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-[#FCFBF7]">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-tab text-[11px]">
+          <span>
+            <span class="text-[#5E5A50] uppercase text-[9.5px] tracking-wider mr-1" data-i18n="stateLabel">Estado</span>
+            <strong id="meta-state" class="text-[#C8351B] font-bold">q0</strong>
+          </span>
+          <span class="text-[#CFCAC0]">|</span>
+          <span>
+            <span class="text-[#5E5A50] uppercase text-[9.5px] tracking-wider mr-1" data-i18n="stepLabel">Passo</span>
+            <strong id="meta-step" class="text-[#1A1916]">0 / 100</strong>
+          </span>
+          <span class="text-[#CFCAC0]">|</span>
+          <span>
+            <span class="text-[#5E5A50] uppercase text-[9.5px] tracking-wider mr-1" data-i18n="undoLabel">Desfazer</span>
+            <strong id="meta-undo" class="text-[#1A1916]">0</strong>
+          </span>
+          <span class="text-[#CFCAC0]">|</span>
+          <span>
+            <span class="text-[#5E5A50] uppercase text-[9.5px] tracking-wider mr-1" data-i18n="headLabel">Cabeça</span>
+            <strong id="meta-head" class="text-[#1A1916]">0</strong>
+          </span>
+          <span class="text-[#CFCAC0]">|</span>
+          <span>
+            <span class="text-[#5E5A50] uppercase text-[9.5px] tracking-wider mr-1" data-i18n="occupiedLabel">Ocupadas</span>
+            <strong id="meta-occupied" class="text-[#1A1916]">4</strong>
+          </span>
+        </div>
+
+        <div id="status-stamp" class="status-stamp">
+          <span id="status-dot" class="w-2 h-2 rounded-full bg-[#5E5A50]"></span>
+          <span id="status-text">PRONTO</span>
+        </div>
+      </div>
+
+      <!-- Stationary Vermilion Optical Read Aperture & Sliding Punched-Paper Tape -->
+      <div class="tape-stage" id="tape-stage">
+        <div class="read-reticle">
+          <div class="reticle-notch-top"></div>
+          <div class="reticle-frame"></div>
+          <div class="reticle-notch-bottom"></div>
+        </div>
+        <div class="tape-strip" id="tape-strip"></div>
+      </div>
+
+      <div id="span" class="px-3 py-2 font-mono-tab text-xs overflow-x-auto whitespace-nowrap" hidden></div>
+      <!-- Playback Controls -->
+      <div class="px-3 py-2.5 bg-[#F8F6F0] border-b border-[#CFCAC0] flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="branch" hidden aria-label="δ" class="font-mono-tab text-xs"></select><button type="button" id="btn-run" class="key-btn key-btn-primary">
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <span data-i18n="runBtn">Executar</span>
+          </button>
+          <button type="button" id="btn-pause" class="key-btn" disabled>
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="4" width="5" height="16"></rect><rect x="14" y="4" width="5" height="16"></rect></svg>
+            <span data-i18n="pauseBtn">Pausar</span>
+          </button>
+          <button type="button" id="btn-step" class="key-btn">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
+            <span data-i18n="stepBtn">Passo</span>
+          </button>
+          <button type="button" id="btn-undo" class="key-btn" disabled>
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 14 4 9 9 4"></polyline><path d="M20 20v-7a4 4 0 0 0-4-4H4"></path></svg>
+            <span data-i18n="undoBtn">Desfazer</span>
+          </button>
+
+          <div class="hidden sm:block w-px h-6 bg-[#CFCAC0] mx-0.5"></div>
+
+          <div class="flex items-center gap-2 bg-[#E5E0D5] border border-[#CFCAC0] px-2.5 py-1">
+            <span class="font-mono-tab text-[9.5px] font-bold uppercase tracking-wider text-[#5E5A50]" data-i18n="speedLabel">Passos/s</span>
+            <input id="speed-slider" type="range" min="1" max="20" value="6" class="swiss-slider" />
+            <span id="speed-val" class="font-mono-tab text-[11px] font-bold w-5 text-right">6</span>
+          </div>
+        </div>
+
+        <div class="font-mono-tab text-[10px] text-[#5E5A50] hidden md:block" data-i18n="shortcutsHint">
+          Atalhos: Space Executar/Pausar · → Passo · ← Desfazer · R Resetar
+        </div>
+      </div>
+
+      <!-- Live Rule Readout Strip WITH Human-Language Translation -->
+      <div class="px-3 py-2.5 bg-[#FCFBF7] flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs" id="live-rule-bar">
+        <span id="live-rule-badge" class="font-mono-tab text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 border border-[#2B4C65] text-[#2B4C65] bg-[rgba(43,76,101,0.08)]">PRÓXIMA</span>
+        <span id="live-rule-tech" class="font-mono-tab text-[11.5px] font-semibold text-[#1A1916]">—</span>
+        <span class="text-[#CFCAC0]">|</span>
+        <span id="live-rule-human" class="text-[#1A1916] font-medium">—</span>
+      </div>
+    </section>
+
+    <!-- 6-TAB ARCHIVAL WORKBENCH -->
+    <section class="paper-card flex flex-col">
+      <div class="flex overflow-x-auto bg-[#E5E0D5] border-b border-[#1A1916]" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="rules" data-i18n="tabRules">Regras</button>
+        <button type="button" class="tab-btn" data-tab="journal" data-i18n="tabJournal">Diário</button>
+        <button type="button" class="tab-btn" data-tab="graph" data-i18n="tabGraph">Grafo</button>
+        <button type="button" class="tab-btn" data-tab="bfs" data-i18n="tabBfs">Busca BFS</button>
+        <button type="button" class="tab-btn" data-tab="cpu" data-i18n="tabCpu">CPU vs MT</button>
+        <button type="button" class="tab-btn" data-tab="history" data-i18n="tabHistory">História &amp; Guia</button>
+      </div>
+
+      <div class="p-4">
+
+        <!-- TAB 1: RULES -->
+        <div id="panel-rules" class="tab-panel">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <h2 class="font-mono-tab text-[11px] font-bold uppercase tracking-wider" data-i18n="matrixTitle">Matriz de Transição</h2>
+            <div class="flex items-center gap-3 font-mono-tab text-[10.5px] text-[#5E5A50]">
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-[rgba(200,53,27,0.16)] border-l-2 border-[#C8351B] inline-block"></span><span data-i18n="legendLast">Última executada</span></span>
+              <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 bg-[rgba(43,76,101,0.16)] border-l-2 border-[#2B4C65] inline-block"></span><span data-i18n="legendNext">Próxima prevista</span></span>
+              <span id="rule-count-badge" class="font-bold text-[#1A1916]"></span>
+            </div>
+          </div>
+          <div class="overflow-x-auto border border-[#CFCAC0]">
+            <table class="w-full text-left border-collapse text-xs bg-[#FCFBF7]">
+              <thead class="bg-[#E5E0D5] border-b border-[#1A1916] font-mono-tab text-[10px] uppercase tracking-wider text-[#5E5A50]">
+                <tr>
+                  <th class="py-2 px-3" data-i18n="colState">Estado</th>
+                  <th class="py-2 px-2.5 text-center" data-i18n="colRead">Lê</th>
+                  <th class="py-2 px-2.5 text-center" data-i18n="colWrite">Escreve</th>
+                  <th class="py-2 px-3" data-i18n="colMove">Movimento</th>
+                  <th class="py-2 px-3" data-i18n="colNext">Próximo Estado</th>
+                  <th class="py-2 px-3 min-w-[260px]" data-i18n="colHuman">Em linguagem humana</th>
+                </tr>
+              </thead>
+              <tbody id="rules-tbody" class="divide-y divide-[#CFCAC0]"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 2: EXECUTION JOURNAL -->
+        <div id="panel-journal" class="tab-panel hidden">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <h2 class="font-mono-tab text-[11px] font-bold uppercase tracking-wider" data-i18n="journalTitle">Diário de Execução</h2>
+            <div class="flex items-center gap-1.5">
+              <button type="button" class="filter-chip active" data-jfilter="all" data-i18n="filterAll">Todos</button>
+              <button type="button" class="filter-chip" data-jfilter="writes" data-i18n="filterWrites">Escritas</button>
+              <button type="button" class="filter-chip" data-jfilter="transitions" data-i18n="filterTrans">Mudança de estado</button>
+              <span id="journal-count-badge" class="font-mono-tab text-[11px] font-bold ml-2"></span>
+            </div>
+          </div>
+          <div id="journal-list" class="max-h-[340px] min-h-[160px] overflow-y-auto border border-[#CFCAC0] bg-[#FCFBF7] divide-y divide-[#CFCAC0] text-xs"></div>
+          <p class="mt-2 font-mono-tab text-[10.5px] text-[#5E5A50]" data-i18n="journalHint">Clique em qualquer passo anterior para voltar diretamente àquele instante.</p>
+        </div>
+
+        <!-- TAB 3: STATE GRAPH -->
+        <div id="panel-graph" class="tab-panel hidden">
+          <div class="flex flex-wrap items-center gap-4 mb-2.5 font-mono-tab text-[10.5px] text-[#5E5A50]">
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#C8351B] inline-block"></span><span data-i18n="graphActive">Estado ativo</span></span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full border-2 border-[#1D6A40] inline-block"></span><span data-i18n="graphAccept">Aceitação</span></span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full border-2 border-[#9B2226] inline-block"></span><span data-i18n="graphReject">Rejeição</span></span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-4 h-0.5 bg-[#C8351B] inline-block"></span><span data-i18n="graphLast">Última transição</span></span>
+          </div>
+          <div class="border border-[#CFCAC0] bg-[#FCFBF7] p-3 overflow-x-auto">
+            <svg id="state-graph-svg" viewBox="0 0 820 290" class="w-full max-w-[820px] mx-auto block h-auto"></svg>
+          </div>
+        </div>
+
+        <!-- TAB 4: BFS SEARCH -->
+        <div id="panel-bfs" class="tab-panel hidden">
+          <div class="flex flex-wrap items-center gap-2 mb-3">
+            <button type="button" id="btn-run-bfs" class="key-btn key-btn-primary !py-1.5" data-i18n="runBfsBtn">Executar Busca BFS</button>
+          </div>
+          <div class="border border-[#CFCAC0] bg-[#FCFBF7] p-4 font-mono-tab text-xs text-[#5E5A50]" id="bfs-output"></div>
+        </div>
+
+        <!-- TAB 5: CPU VS MT -->
+        <div id="panel-cpu" class="tab-panel hidden">
+          <div class="flex flex-wrap items-center gap-2 mb-3">
+            <button type="button" id="btn-run-cpu" class="key-btn key-btn-primary !py-1.5" data-i18n="runCpuBtn">Comparar CPU vs MT</button>
+          </div>
+          <div class="border border-[#CFCAC0] bg-[#FCFBF7] p-4 font-mono-tab text-xs text-[#5E5A50]" id="cpu-output"></div>
+        </div>
+
+        <!-- TAB 6: HISTORY & GUIDE -->
+        <div id="panel-history" class="tab-panel hidden">
+          <div id="history-content" class="flex flex-col gap-7 text-[#1A1916]"></div>
+        </div>
+
+      </div>
+    </section>
+  </div>
+
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <script type="module">
+    /* =====================================================================
+       FLAGS (Minimal Inline SVG)
+       ===================================================================== */
+    const FLAGS = {
+      PT: `<svg width="16" height="11" viewBox="0 0 18 12" style="border:1px solid #5E5A50;display:block"><rect width="18" height="12" fill="#1D6A40"/><polygon points="9,1.8 16.2,6 9,10.2 1.8,6" fill="#D9B44A"/><circle cx="9" cy="6" r="2.2" fill="#2B4C65"/></svg>`,
+      EN: `<svg width="16" height="11" viewBox="0 0 18 12" style="border:1px solid #5E5A50;display:block"><rect width="18" height="12" fill="#2B4C65"/><path d="M0 0L18 12M18 0L0 12" stroke="#FCFBF7" stroke-width="2.2"/><path d="M0 0L18 12M18 0L0 12" stroke="#C8351B" stroke-width="1"/><path d="M9 0V12M0 6H18" stroke="#FCFBF7" stroke-width="3.2"/><path d="M9 0V12M0 6H18" stroke="#C8351B" stroke-width="1.6"/></svg>`,
+      ES: `<svg width="16" height="11" viewBox="0 0 18 12" style="border:1px solid #5E5A50;display:block"><rect width="18" height="12" fill="#C8351B"/><rect y="3" width="18" height="6" fill="#D9B44A"/></svg>`,
+      DE: `<svg width="16" height="11" viewBox="0 0 18 12" style="border:1px solid #5E5A50;display:block"><rect width="18" height="4" fill="#1A1916"/><rect y="4" width="18" height="4" fill="#C8351B"/><rect y="8" width="18" height="4" fill="#D9B44A"/></svg>`,
+      RU: `<svg width="16" height="11" viewBox="0 0 18 12" style="border:1px solid #5E5A50;display:block"><rect width="18" height="4" fill="#FCFBF7"/><rect y="4" width="18" height="4" fill="#2B4C65"/><rect y="8" width="18" height="4" fill="#C8351B"/></svg>`
+    };
+    const LANG_NAMES = { PT: 'Português', EN: 'English', ES: 'Español', DE: 'Deutsch', RU: 'Русский' };
+
+    /* =====================================================================
+       I18N DICTIONARY (PT, EN, ES, DE, RU)
+       ===================================================================== */
+    const I18N = {
+      PT: {
+        appSubtitle: 'Inspecione regras finitas, memória em fita e caminhos de execução.',
+        audioLabel: 'Áudio', gridLabel: 'Linhas',
+        experimentLabel: 'Experimento', openTmBtn: 'Abrir .tm', exportTmBtn: 'Exportar .tm',
+        inputLabel: 'Entrada', budgetLabel: 'Limite', resetBtn: 'Resetar / Carregar',
+        stateLabel: 'Estado', stepLabel: 'Passo', headLabel: 'Cabeça', undoLabel: 'Desfazer', occupiedLabel: 'Ocupadas',
+        runBtn: 'Executar', pauseBtn: 'Pausar', stepBtn: 'Passo', undoBtn: 'Desfazer', speedLabel: 'Passos/s',
+        shortcutsHint: 'Atalhos: Space Executar/Pausar · → Passo · ← Desfazer · R Resetar',
+        tabRules: 'Regras', tabJournal: 'Diário', tabGraph: 'Grafo', tabBfs: 'Busca BFS', tabCpu: 'CPU vs MT', tabHistory: 'História & Guia',
+        matrixTitle: 'Matriz de Transição', legendLast: 'Última executada', legendNext: 'Próxima prevista',
+        colState: 'Estado', colRead: 'Lê', colWrite: 'Escreve', colMove: 'Movimento', colNext: 'Próximo Estado', colHuman: 'Em linguagem humana',
+        journalTitle: 'Diário de Execução', journalHint: 'Clique em qualquer passo anterior para voltar diretamente àquele instante.',
+        journalEmpty: 'Nenhum passo executado ainda. Pressione Executar ou Passo.',
+        filterAll: 'Todos', filterWrites: 'Escritas', filterTrans: 'Mudança de estado',
+        graphActive: 'Estado ativo', graphAccept: 'Aceitação', graphReject: 'Rejeição', graphLast: 'Última transição',
+        runBfsBtn: 'Executar Busca BFS', runCpuBtn: 'Comparar CPU vs MT',
+        bfsPrompt: 'A busca em largura parte da entrada inicial. Um limite de busca não prova rejeição.',
+        cpuPrompt: 'Somente incremento binário. Uma instrução da CPU didática e uma transição da máquina são unidades diferentes. As contagens não medem velocidade.',
+        bfsVisited: 'Configurações exploradas', bfsDepth: 'Profundidade máx.', bfsFound: 'Menor caminho de parada', bfsNotFound: 'Não aceito dentro do limite.',
+        statusReady: 'PRONTO', statusRunning: 'EXECUTANDO', statusPaused: 'PAUSADO',
+        statusAccepted: 'ACEITO', statusRejected: 'REJEITADO', statusLimit: 'LIMITE ATINGIDO', statusNoRule: 'SEM REGRA',
+        badgeLast: 'ÚLTIMA', badgeNext: 'PRÓXIMA', badgeHalt: 'FIM',
+        samplesLabel: 'Exemplos:', emptyLabel: 'fita vazia',
+        moves: { L: 'Esquerda (←)', R: 'Direita (→)', S: 'Imóvel (•)' },
+        customDesc: (st, r, w, mv, nx) => `Lê '${r === '_' ? 'vazio' : r}', escreve '${w === '_' ? 'vazio' : w}', move para ${mv === 'L' ? 'a esquerda' : mv === 'R' ? 'a direita' : 'ficar parado'} e vai para «${nx}».`,
+        ruleCount: n => `${n} regras`, stepCount: n => `${n} passos`,
+        toastCopied: 'Modelo .tm copiado.', toastLoaded: f => `Carregado: ${f}`, toastInvalid: 'Nenhuma regra válida encontrada.',
+        cpuLabelNative: 'CPU Nativa (JS)', cpuLabelTm: 'Máquina de Turing', cpuSteps: 'Passos', cpuMoves: 'Mov. cabeça', cpuCells: 'Células tocadas', cpuRatio: 'Proporção MT / CPU',
+        hSecA: 'A. Cronologia Histórica',
+        hTimeline: [
+          ['1936', 'Turing descreve máquinas abstratas e demonstra a indecidibilidade do Entscheidungsproblem.'],
+          ['1945–1950', 'O relatório sobre o EDVAC descreve uma arquitetura de programa armazenado.'],
+          ['1962', 'Tibor Radó propõe o desafio Busy Beaver, medindo o máximo de trabalho possível com poucos estados.'],
+          ['Hoje', 'O modelo permite estudar quais problemas admitem algoritmos e quais recursos eles exigem.']
+        ],
+        hSecB: 'B. Anatomia da Máquina',
+        hSecC: 'C. Ciclo em 4 Passos',
+        hSteps: [
+          ['01 LER', 'Lê o símbolo sob o cabeçote.'],
+          ['02 COMPARAR', 'Consulta (estado atual, símbolo) na tabela de regras.'],
+          ['03 ESCREVER / MOVER', 'Grava o novo símbolo e move o cabeçote para a esquerda ou direita, ou o mantém imóvel.'],
+          ['04 TRANSICIONAR', 'Atualiza o estado interno até aceitar, rejeitar ou parar.']
+        ],
+        hSecD: 'D. Passo a Passo: 1011 → 1100 (Incremento Binário)',
+        hTry1011: 'Carregar 1011', hSecE: 'E. Sintaxe .tm', hCopyBtn: 'Copiar',
+        programs: {
+          binary_inc: { name: 'Incremento Binário', desc: 'Soma 1 em binário da direita para a esquerda (1011 → 1100).' },
+          binary_dec: { name: 'Decremento Binário', desc: 'Subtrai 1 em binário com empréstimo (1010 → 1001; rejeita 0).' },
+          flip_bits:  { name: 'Inversor de Bits (NOT)', desc: 'Troca cada 0 por 1 e cada 1 por 0 até o primeiro branco.' },
+          unary_add:  { name: 'Soma Unária', desc: 'Une dois blocos de 1s separados por "+" (111+11 → 11111).' },
+          palindrome: { name: 'Palíndromo', desc: 'Verifica se a palavra binária lê igual de frente para trás.' },
+          parity_even:{ name: 'Paridade Par', desc: 'Aceita entradas binárias com quantidade par de dígitos 1.' },
+          anbn:       { name: 'aⁿbⁿ', desc: 'Aceita exatamente n letras "a" seguidas por n letras "b".' },
+          div3:       { name: 'Divisível por 3', desc: 'Autômato de resto módulo 3 sobre números binários (110 = 6).' },
+          bb3:        { name: 'Busy Beaver (3 est.)', desc: 'Clássico de 3 estados: em fita vazia escreve seis 1s em 14 passos.' }
+        },
+        states: {
+          q0: 'início / ler', carry: 'vai-um', borrow: 'empréstimo', end: 'fim', erase: 'apagar último',
+          find0: 'buscar 0 final', find1: 'buscar 1 final', check0: 'conferir 0', check1: 'conferir 1',
+          back: 'voltar ao início', even: 'par', odd: 'ímpar',
+          seek_b: 'buscar b', check_end: 'conferir fim',
+          rem0: 'resto 0', rem1: 'resto 1', rem2: 'resto 2',
+          A: 'estado A', B: 'estado B', C: 'estado C',
+          accept: 'aceito', reject: 'rejeitado'
+        }
+      },
+      EN: {
+        appSubtitle: 'Inspect finite rules, tape memory and execution paths.',
+        audioLabel: 'Audio', gridLabel: 'Lines',
+        experimentLabel: 'Experiment', openTmBtn: 'Open .tm', exportTmBtn: 'Export .tm',
+        inputLabel: 'Input', budgetLabel: 'Budget', resetBtn: 'Reset / Load',
+        stateLabel: 'State', stepLabel: 'Step', headLabel: 'Head', undoLabel: 'Undo', occupiedLabel: 'Occupied',
+        runBtn: 'Run', pauseBtn: 'Pause', stepBtn: 'Step', undoBtn: 'Undo', speedLabel: 'Steps/s',
+        shortcutsHint: 'Shortcuts: Space Run/Pause · → Step · ← Undo · R Reset',
+        tabRules: 'Rules', tabJournal: 'Journal', tabGraph: 'State Graph', tabBfs: 'Search (BFS)', tabCpu: 'CPU vs TM', tabHistory: 'History & Guide',
+        matrixTitle: 'Transition Matrix', legendLast: 'Last fired', legendNext: 'Next expected',
+        colState: 'State', colRead: 'Read', colWrite: 'Write', colMove: 'Move', colNext: 'Next State', colHuman: 'In plain language',
+        journalTitle: 'Execution Journal', journalHint: 'Click any past step to jump directly back to that snapshot.',
+        journalEmpty: 'No steps executed yet. Press Run or Step.',
+        filterAll: 'All', filterWrites: 'Writes', filterTrans: 'State changes',
+        graphActive: 'Active state', graphAccept: 'Accept', graphReject: 'Reject', graphLast: 'Last transition',
+        runBfsBtn: 'Run BFS Search', runCpuBtn: 'Compare CPU vs TM',
+        bfsPrompt: 'Breadth-first search starts at the input. A limit does not prove rejection.',
+        cpuPrompt: 'Binary increment only. Instruction and transition counts do not measure speed.',
+        bfsVisited: 'Explored configs', bfsDepth: 'Max depth', bfsFound: 'Shortest halting path', bfsNotFound: 'Not accepted within cap.',
+        statusReady: 'READY', statusRunning: 'RUNNING', statusPaused: 'PAUSED',
+        statusAccepted: 'ACCEPTED', statusRejected: 'REJECTED', statusLimit: 'BUDGET', statusNoRule: 'NO RULE',
+        badgeLast: 'LAST', badgeNext: 'NEXT', badgeHalt: 'HALT',
+        samplesLabel: 'Samples:', emptyLabel: 'blank tape',
+        moves: { L: 'Left (←)', R: 'Right (→)', S: 'Stay (•)' },
+        customDesc: (st, r, w, mv, nx) => `Reads '${r === '_' ? 'blank' : r}', writes '${w === '_' ? 'blank' : w}', moves ${mv === 'L' ? 'left' : mv === 'R' ? 'right' : 'stays'} and goes to «${nx}».`,
+        ruleCount: n => `${n} rules`, stepCount: n => `${n} steps`,
+        toastCopied: 'Template .tm copied.', toastLoaded: f => `Loaded: ${f}`, toastInvalid: 'No valid rules found.',
+        cpuLabelNative: 'Native CPU (JS)', cpuLabelTm: 'Turing Machine', cpuSteps: 'Steps', cpuMoves: 'Head moves', cpuCells: 'Cells touched', cpuRatio: 'TM / CPU ratio',
+        hSecA: 'A. Historical Timeline',
+        hTimeline: [
+          ['1936', 'Alan Turing publishes "On Computable Numbers", on computability and the Entscheidungsproblem.'],
+          ['1945–1950', 'Von Neumann / EDVAC establish stored-program architecture inspired by the Universal Machine.'],
+          ['1962', 'Tibor Radó introduces the Busy Beaver problem for small-state machines.'],
+          ['Today', 'Foundation of computability theory, complexity classes (P/NP), and modern compilers.']
+        ],
+        hSecB: 'B. Machine Anatomy',
+        hSecC: 'C. The 4-Step Cycle',
+        hSteps: [
+          ['01 READ', 'Reads the symbol under the optical aperture.'],
+          ['02 COMPARE', 'Looks up (current state, symbol) in the transition table.'],
+          ['03 WRITE / MOVE', 'Writes the new symbol and shifts the tape (Left, Right, or Stay).'],
+          ['04 TRANSITION', 'Updates internal state until accept, reject, or halt.']
+        ],
+        hSecD: 'D. Walkthrough: 1011 → 1100 (Binary Increment)',
+        hTry1011: 'Load 1011', hSecE: 'E. .tm Syntax', hCopyBtn: 'Copy',
+        programs: {
+          binary_inc: { name: 'Binary Increment', desc: 'Adds 1 in binary from right to left (1011 → 1100).' },
+          binary_dec: { name: 'Binary Decrement', desc: 'Subtracts 1 in binary with borrow (1010 → 1001; rejects 0).' },
+          flip_bits:  { name: 'Bit Inverter (NOT)', desc: 'Flips every 0 to 1 and every 1 to 0 across the tape.' },
+          unary_add:  { name: 'Unary Addition', desc: 'Joins two blocks of 1s separated by "+" (111+11 → 11111).' },
+          palindrome: { name: 'Palindrome', desc: 'Checks if a binary string reads the same forwards and backwards.' },
+          parity_even:{ name: 'Even Parity', desc: 'Accepts binary inputs containing an even number of 1s.' },
+          anbn:       { name: 'aⁿbⁿ', desc: 'Accepts exactly n "a" symbols followed by n "b" symbols.' },
+          div3:       { name: 'Divisible by 3', desc: 'Modulo-3 remainder automaton over binary numbers (110 = 6).' },
+          bb3:        { name: 'Busy Beaver (3 st.)', desc: '3-state classic: on blank tape writes six 1s in 14 steps.' }
+        },
+        states: {
+          q0: 'start / scan', carry: 'carry', borrow: 'borrow', end: 'find end', erase: 'erase last',
+          find0: 'find last 0', find1: 'find last 1', check0: 'check 0', check1: 'check 1',
+          back: 'return left', even: 'even', odd: 'odd',
+          seek_b: 'seek b', check_end: 'check end',
+          rem0: 'rem 0', rem1: 'rem 1', rem2: 'rem 2',
+          A: 'state A', B: 'state B', C: 'state C',
+          accept: 'accepted', reject: 'rejected'
+        }
+      },
+      ES: {
+        appSubtitle: 'Inspeccione reglas finitas, memoria en cinta y rutas de ejecución.',
+        audioLabel: 'Audio', gridLabel: 'Líneas',
+        experimentLabel: 'Experimento', openTmBtn: 'Abrir .tm', exportTmBtn: 'Exportar .tm',
+        inputLabel: 'Entrada', budgetLabel: 'Límite', resetBtn: 'Reiniciar / Cargar',
+        stateLabel: 'Estado', stepLabel: 'Paso', headLabel: 'Cabezal', undoLabel: 'Deshacer', occupiedLabel: 'Ocupadas',
+        runBtn: 'Ejecutar', pauseBtn: 'Pausar', stepBtn: 'Paso', undoBtn: 'Deshacer', speedLabel: 'Pasos/s',
+        shortcutsHint: 'Atajos: Space Ejecutar/Pausar · → Paso · ← Deshacer · R Reiniciar',
+        tabRules: 'Reglas', tabJournal: 'Diario', tabGraph: 'Grafo', tabBfs: 'Búsqueda BFS', tabCpu: 'CPU vs MT', tabHistory: 'Historia y Guía',
+        matrixTitle: 'Matriz de Transición', legendLast: 'Última ejecutada', legendNext: 'Próxima prevista',
+        colState: 'Estado', colRead: 'Lee', colWrite: 'Escribe', colMove: 'Movimiento', colNext: 'Próximo Estado', colHuman: 'En lenguaje humano',
+        journalTitle: 'Diario de Ejecución', journalHint: 'Haga clic en cualquier paso anterior para volver a ese instante.',
+        journalEmpty: 'Aún no hay pasos registrados. Pulse Ejecutar o Paso.',
+        filterAll: 'Todos', filterWrites: 'Escrituras', filterTrans: 'Cambio de estado',
+        graphActive: 'Activo', graphAccept: 'Aceptación', graphReject: 'Rechazo', graphLast: 'Última transición',
+        runBfsBtn: 'Ejecutar BFS', runCpuBtn: 'Comparar CPU vs MT',
+        bfsPrompt: 'La búsqueda parte de la entrada. Un límite no prueba rechazo.',
+        cpuPrompt: 'Solo incremento binario. Los conteos no miden velocidad.',
+        bfsVisited: 'Configuraciones', bfsDepth: 'Profundidad máx.', bfsFound: 'Menor camino', bfsNotFound: 'No aceptado en el límite.',
+        statusReady: 'LISTO', statusRunning: 'EJECUTANDO', statusPaused: 'PAUSADO',
+        statusAccepted: 'ACEPTADO', statusRejected: 'RECHAZADO', statusLimit: 'LÍMITE', statusNoRule: 'SIN REGLA',
+        badgeLast: 'ÚLTIMA', badgeNext: 'PRÓXIMA', badgeHalt: 'FIN',
+        samplesLabel: 'Ejemplos:', emptyLabel: 'cinta vacía',
+        moves: { L: 'Izquierda (←)', R: 'Derecha (→)', S: 'Imóvel (•)' },
+        customDesc: (st, r, w, mv, nx) => `Lee '${r === '_' ? 'vacío' : r}', escribe '${w === '_' ? 'vacío' : w}', mueve a ${mv === 'L' ? 'la izquierda' : mv === 'R' ? 'la derecha' : 'quedarse quieto'} y va a «${nx}».`,
+        ruleCount: n => `${n} reglas`, stepCount: n => `${n} pasos`,
+        toastCopied: 'Plantilla .tm copiada.', toastLoaded: f => `Cargado: ${f}`, toastInvalid: 'No se encontraron reglas válidas.',
+        cpuLabelNative: 'CPU Nativa (JS)', cpuLabelTm: 'Máquina de Turing', cpuSteps: 'Pasos', cpuMoves: 'Mov. cabezal', cpuCells: 'Celdas tocadas', cpuRatio: 'Proporción MT / CPU',
+        hSecA: 'A. Cronología Histórica',
+        hTimeline: [
+          ['1936', 'Alan Turing publica "On Computable Numbers", definiendo la máquina abstracta.'],
+          ['1945–1950', 'Von Neumann / EDVAC popularizan el programa almacenado.'],
+          ['1962', 'Tibor Radó propone el reto Busy Beaver.'],
+          ['Hoy', 'Base de la computabilidad, complejidad (P/NP) y compiladores.']
+        ],
+        hSecB: 'B. Anatomía de la Máquina', hSecC: 'C. Ciclo en 4 Pasos',
+        hSteps: [
+          ['01 LEER', 'Lee el símbolo bajo el cabezal óptico.'],
+          ['02 COMPARAR', 'Busca (estado, símbolo) en la tabla de reglas.'],
+          ['03 ESCRIBIR / MOVER', 'Graba el símbolo y desplaza la cinta.'],
+          ['04 TRANSICIONAR', 'Actualiza el estado hasta aceptar o rechazar.']
+        ],
+        hSecD: 'D. Paso a Paso: 1011 → 1100', hTry1011: 'Cargar 1011', hSecE: 'E. Sintaxis .tm', hCopyBtn: 'Copiar',
+        programs: {
+          binary_inc: { name: 'Incremento Binario', desc: 'Suma 1 en binario (1011 → 1100).' },
+          binary_dec: { name: 'Decremento Binario', desc: 'Resta 1 en binario (1010 → 1001; rechaza 0).' },
+          flip_bits:  { name: 'Inversor de Bits (NOT)', desc: 'Invierte cada 0 y 1 en la cinta.' },
+          unary_add:  { name: 'Suma Unaria', desc: 'Une bloques de 1s separados por "+" (111+11 → 11111).' },
+          palindrome: { name: 'Palíndromo', desc: 'Comprueba si la cadena binaria es simétrica.' },
+          parity_even:{ name: 'Paridad Par', desc: 'Acepta binarios con número par de 1s.' },
+          anbn:       { name: 'aⁿbⁿ', desc: 'Acepta n "a" seguidas de n "b".' },
+          div3:       { name: 'Divisible por 3', desc: 'Resto módulo 3 en binario (110 = 6).' },
+          bb3:        { name: 'Busy Beaver (3 est.)', desc: 'En cinta vacía escribe seis 1s en 14 pasos.' }
+        },
+        states: {
+          q0: 'inicio / leer', carry: 'acarreo', borrow: 'préstamo', end: 'fin', erase: 'borrar último',
+          find0: 'buscar 0', find1: 'buscar 1', check0: 'verificar 0', check1: 'verificar 1',
+          back: 'volver', even: 'par', odd: 'impar',
+          seek_b: 'buscar b', check_end: 'verificar fin',
+          rem0: 'resto 0', rem1: 'resto 1', rem2: 'resto 2',
+          A: 'estado A', B: 'estado B', C: 'estado C',
+          accept: 'aceptado', reject: 'rechazado'
+        }
+      },
+      DE: {
+        appSubtitle: 'Untersuche endliche Regeln, Bandspeicher und Ausführungspfade.',
+        audioLabel: 'Audio', gridLabel: 'Linien',
+        experimentLabel: 'Experiment', openTmBtn: '.tm öffnen', exportTmBtn: '.tm exportieren',
+        inputLabel: 'Eingabe', budgetLabel: 'Limit', resetBtn: 'Zurücksetzen / Laden',
+        stateLabel: 'Zustand', stepLabel: 'Schritt', headLabel: 'Kopf', undoLabel: 'Zurück', occupiedLabel: 'Belegt',
+        runBtn: 'Start', pauseBtn: 'Pause', stepBtn: 'Schritt', undoBtn: 'Zurück', speedLabel: 'Schr./s',
+        shortcutsHint: 'Tasten: Space Start/Pause · → Schritt · ← Zurück · R Reset',
+        tabRules: 'Regeln', tabJournal: 'Protokoll', tabGraph: 'Graph', tabBfs: 'BFS-Suche', tabCpu: 'CPU vs TM', tabHistory: 'Geschichte & Guide',
+        matrixTitle: 'Übergangsmatrix', legendLast: 'Zuletzt', legendNext: 'Nächste',
+        colState: 'Zustand', colRead: 'Liest', colWrite: 'Schreibt', colMove: 'Bewegung', colNext: 'Nächster Zustand', colHuman: 'In Klartext',
+        journalTitle: 'Ausführungsprotokoll', journalHint: 'Klicke auf einen Schritt, um dorthin zurückzuspringen.',
+        journalEmpty: 'Noch keine Schritte. Drücke Start oder Schritt.',
+        filterAll: 'Alle', filterWrites: 'Schreibvorgänge', filterTrans: 'Zustandswechsel',
+        graphActive: 'Aktiv', graphAccept: 'Akzeptanz', graphReject: 'Ablehnung', graphLast: 'Letzter Übergang',
+        runBfsBtn: 'BFS starten', runCpuBtn: 'CPU vs TM vergleichen',
+        bfsPrompt: 'Suche ab Eingabe. Ein Limit beweist keine Ablehnung.',
+        cpuPrompt: 'Nur Binärinkrement. Die Zähler messen keine Geschwindigkeit.',
+        bfsVisited: 'Besucht', bfsDepth: 'Max. Tiefe', bfsFound: 'Kürzester Weg', bfsNotFound: 'Nicht im Limit akzeptiert.',
+        statusReady: 'BEREIT', statusRunning: 'LÄUFT', statusPaused: 'PAUSIERT',
+        statusAccepted: 'AKZEPTIERT', statusRejected: 'ABGELEHNT', statusLimit: 'LIMIT', statusNoRule: 'KEINE REGEL',
+        badgeLast: 'LETZTE', badgeNext: 'NÄCHSTE', badgeHalt: 'STOPP',
+        samplesLabel: 'Beispiele:', emptyLabel: 'leeres Band',
+        moves: { L: 'Links (←)', R: 'Rechts (→)', S: 'Stopp (•)' },
+        customDesc: (st, r, w, mv, nx) => `Liest '${r === '_' ? 'leer' : r}', schreibt '${w === '_' ? 'leer' : w}', bewegt ${mv === 'L' ? 'nach links' : mv === 'R' ? 'nach rechts' : 'bleibt stehen'} und geht zu «${nx}».`,
+        ruleCount: n => `${n} Regeln`, stepCount: n => `${n} Schritte`,
+        toastCopied: '.tm-Vorlage kopiert.', toastLoaded: f => `Geladen: ${f}`, toastInvalid: 'Keine gültigen Regeln gefunden.',
+        cpuLabelNative: 'Native CPU (JS)', cpuLabelTm: 'Turingmaschine', cpuSteps: 'Schritte', cpuMoves: 'Kopfbewegungen', cpuCells: 'Zellen berührt', cpuRatio: 'TM / CPU Verhältnis',
+        hSecA: 'A. Historische Zeitleiste',
+        hTimeline: [
+          ['1936', 'Alan Turing veröffentlicht „On Computable Numbers“.'],
+          ['1945–1950', 'Von Neumann / EDVAC: Speicherprogramm-Architektur.'],
+          ['1962', 'Tibor Radó: Busy-Beaver-Problem.'],
+          ['Heute', 'Grundlage von Berechenbarkeit & Compilern.']
+        ],
+        hSecB: 'B. Aufbau der Maschine', hSecC: 'C. Der 4-Schritt-Zyklus',
+        hSteps: [
+          ['01 LESEN', 'Liest das Symbol unter dem Kopf.'],
+          ['02 VERGLEICHEN', 'Sucht (Zustand, Symbol) in der Tabelle.'],
+          ['03 SCHREIBEN / BEWEGEN', 'Schreibt Symbol und bewegt das Band.'],
+          ['04 WECHSELN', 'Aktualisiert den Zustand bis zum Halt.']
+        ],
+        hSecD: 'D. Durchlauf: 1011 → 1100', hTry1011: '1011 laden', hSecE: 'E. .tm Syntax', hCopyBtn: 'Kopieren',
+        programs: {
+          binary_inc: { name: 'Binäres Inkrement', desc: 'Addiert 1 in Binär (1011 → 1100).' },
+          binary_dec: { name: 'Binäres Dekrement', desc: 'Subtrahiert 1 in Binär (1010 → 1001).' },
+          flip_bits:  { name: 'Bit-Inverter (NOT)', desc: 'Invertiert jedes 0 und 1 auf dem Band.' },
+          unary_add:  { name: 'Unäre Addition', desc: 'Verbindet zwei 1-Blöcke (111+11 → 11111).' },
+          palindrome: { name: 'Palindrom', desc: 'Prüft binäre Symmetrie.' },
+          parity_even:{ name: 'Gerade Parität', desc: 'Akzeptiert gerade Anzahl von 1en.' },
+          anbn:       { name: 'aⁿbⁿ', desc: 'Akzeptiert n „a“ gefolgt von n „b“.' },
+          div3:       { name: 'Teilbar durch 3', desc: 'Modulo-3-Automat über Binärzahlen.' },
+          bb3:        { name: 'Busy Beaver (3 est.)', desc: 'Schreibt auf leerem Band sechs 1en in 14 Schritten.' }
+        },
+        states: {
+          q0: 'Start / lesen', carry: 'Übertrag', borrow: 'Borgen', end: 'Ende', erase: 'letzte löschen',
+          find0: '0 suchen', find1: '1 suchen', check0: '0 prüfen', check1: '1 prüfen',
+          back: 'zurück', even: 'gerade', odd: 'ungerade',
+          seek_b: 'b suchen', check_end: 'Ende prüfen',
+          rem0: 'Rest 0', rem1: 'Rest 1', rem2: 'Rest 2',
+          A: 'Zustand A', B: 'Zustand B', C: 'Zustand C',
+          accept: 'akzeptiert', reject: 'abgelehnt'
+        }
+      },
+      RU: {
+        appSubtitle: 'Исследуйте конечные правила, ленточную память и пути выполнения.',
+        audioLabel: 'Звук', gridLabel: 'Линии',
+        experimentLabel: 'Эксперимент', openTmBtn: 'Открыть .tm', exportTmBtn: 'Экспорт .tm',
+        inputLabel: 'Вход', budgetLabel: 'Лимит', resetBtn: 'Сброс / Загрузка',
+        stateLabel: 'Сост.', stepLabel: 'Шаг', headLabel: 'Головка', undoLabel: 'Назад', occupiedLabel: 'Занято',
+        runBtn: 'Запуск', pauseBtn: 'Пауза', stepBtn: 'Шаг', undoBtn: 'Назад', speedLabel: 'Шаг/с',
+        shortcutsHint: 'Клавиши: Space Старт/Пауза · → Шаг · ← Назад · R Сброс',
+        tabRules: 'Правила', tabJournal: 'Журнал', tabGraph: 'Граф', tabBfs: 'Поиск BFS', tabCpu: 'CPU vs МТ', tabHistory: 'История и справка',
+        matrixTitle: 'Матрица переходов', legendLast: 'Последнее', legendNext: 'Следующее',
+        colState: 'Сост.', colRead: 'Читает', colWrite: 'Пишет', colMove: 'Движение', colNext: 'След. состояние', colHuman: 'Человеческим языком',
+        journalTitle: 'Журнал выполнения', journalHint: 'Нажмите на любой прошлый шаг для возврата.',
+        journalEmpty: 'Шагов пока нет. Нажмите Запуск или Шаг.',
+        filterAll: 'Все', filterWrites: 'Записи', filterTrans: 'Смена сост.',
+        graphActive: 'Активное', graphAccept: 'Принятие', graphReject: 'Отклонение', graphLast: 'Последний переход',
+        runBfsBtn: 'Запустить BFS', runCpuBtn: 'Сравнить CPU vs МТ',
+        bfsPrompt: 'Поиск от входа. Лимит не доказывает отказ.',
+        cpuPrompt: 'Только двоичный инкремент. Счётчики не измеряют скорость.',
+        bfsVisited: 'Исследовано', bfsDepth: 'Макс. глубина', bfsFound: 'Кратчайший путь', bfsNotFound: 'Не принято в лимите.',
+        statusReady: 'ГОТОВО', statusRunning: 'РАБОТАЕТ', statusPaused: 'ПАУЗА',
+        statusAccepted: 'ПРИНЯТО', statusRejected: 'ОТКЛОНЕНО', statusLimit: 'ЛИМИТ', statusNoRule: 'НЕТ ПРАВИЛА',
+        badgeLast: 'ПОСЛ.', badgeNext: 'СЛЕД.', badgeHalt: 'СТОП',
+        samplesLabel: 'Примеры:', emptyLabel: 'пустая лента',
+        moves: { L: 'Влево (←)', R: 'Вправо (→)', S: 'Стоп (•)' },
+        customDesc: (st, r, w, mv, nx) => `Читает '${r === '_' ? 'пусто' : r}', пишет '${w === '_' ? 'пусто' : w}', сдвиг ${mv === 'L' ? 'влево' : mv === 'R' ? 'вправо' : 'на месте'} и переход в «${nx}».`,
+        ruleCount: n => `${n} правил`, stepCount: n => `${n} шагов`,
+        toastCopied: 'Шаблон .tm скопирован.', toastLoaded: f => `Загружено: ${f}`, toastInvalid: 'Допустимых правил не найдено.',
+        cpuLabelNative: 'CPU (JS)', cpuLabelTm: 'Машина Тьюринга', cpuSteps: 'Шаги', cpuMoves: 'Сдвиги головки', cpuCells: 'Ячеек задето', cpuRatio: 'Отношение МТ / CPU',
+        hSecA: 'A. Хронология',
+        hTimeline: [
+          ['1936', 'Алан Тьюринг публикует «On Computable Numbers».'],
+          ['1945–1950', 'Фон Нейман / EDVAC: архитектура с хранимой программой.'],
+          ['1962', 'Тибор Радо предлагает задачу Busy Beaver.'],
+          ['Сегодня', 'Основа теории вычислимости и компиляторов.']
+        ],
+        hSecB: 'B. Устройство машины', hSecC: 'C. Цикл из 4 шагов',
+        hSteps: [
+          ['01 ЧТЕНИЕ', 'Считывает символ под головкой.'],
+          ['02 СРАВНЕНИЕ', 'Ищет (состояние, символ) в таблице правил.'],
+          ['03 ЗАПИСЬ / СДВИГ', 'Пишет новый символ и сдвигает ленту.'],
+          ['04 ПЕРЕХОД', 'Обновляет состояние до останова.']
+        ],
+        hSecD: 'D. Разбор: 1011 → 1100', hTry1011: 'Загрузить 1011', hSecE: 'E. Синтаксис .tm', hCopyBtn: 'Копировать',
+        programs: {
+          binary_inc: { name: 'Двоичный инкремент', desc: 'Прибавляет 1 в двоичной системе (1011 → 1100).' },
+          binary_dec: { name: 'Двоичный декремент', desc: 'Вычитает 1 в двоичной системе (1010 → 1001).' },
+          flip_bits:  { name: 'Инвертор битов (NOT)', desc: 'Меняет 0 на 1 и 1 на 0.' },
+          unary_add:  { name: 'Унарное сложение', desc: 'Объединяет два блока 1 (111+11 → 11111).' },
+          palindrome: { name: 'Палиндром', desc: 'Проверяет двоичную симметрию.' },
+          parity_even:{ name: 'Чётный паритет', desc: 'Принимает чётное число единиц.' },
+          anbn:       { name: 'aⁿbⁿ', desc: 'Принимает n букв «a», затем n букв «b».' },
+          div3:       { name: 'Делимость на 3', desc: 'Остаток по модулю 3 в двоичной записи.' },
+          bb3:        { name: 'Busy Beaver (3 est.)', desc: 'На пустой ленте пишет шесть 1 за 14 шагов.' }
+        },
+        states: {
+          q0: 'старт / чтение', carry: 'перенос', borrow: 'заём', end: 'конец', erase: 'стереть посл.',
+          find0: 'найти 0', find1: 'найти 1', check0: 'проверить 0', check1: 'проверить 1',
+          back: 'назад', even: 'чётно', odd: 'нечётно',
+          seek_b: 'искать b', check_end: 'проверить конец',
+          rem0: 'ост. 0', rem1: 'ост. 1', rem2: 'ост. 2',
+          A: 'сост. A', B: 'сост. B', C: 'сост. C',
+          accept: 'принято', reject: 'отклонено'
+        }
+      }
+    };
+
+    /* =====================================================================
+       PLAIN HUMAN-LANGUAGE RULE EXPLANATIONS (ALL 9 PROGRAMS × 5 LANGUAGES)
+       ===================================================================== */
+    const HUMAN_RULES = {
+      binary_inc: {
+        'q0,0':    { PT: 'Manteve 0, avançou para a direita procurando o fim do número.', EN: 'Kept 0, moved right scanning for the end of the number.', ES: 'Mantuvo 0, avanzó a la derecha buscando el final.', DE: '0 behalten, nach rechts weiter zum Zahlenende.', RU: 'Оставила 0, сдвинулась вправо в поисках конца числа.' },
+        'q0,1':    { PT: 'Manteve 1, avançou para a direita procurando o fim do número.', EN: 'Kept 1, moved right scanning for the end of the number.', ES: 'Mantuvo 1, avanzó a la derecha buscando el final.', DE: '1 behalten, nach rechts weiter zum Zahlenende.', RU: 'Оставила 1, сдвинулась вправо в поисках конца числа.' },
+        'q0,_':    { PT: 'Chegou ao fim; voltou para a esquerda em modo vai-um.', EN: 'Reached the end; stepped left to start carrying +1.', ES: 'Llegó al final; retrocedió a la izquierda para sumar +1.', DE: 'Ende erreicht; nach links für den Übertrag (+1).', RU: 'Конец числа; шаг влево для переноса (+1).' },
+        'carry,1': { PT: 'Vai-um: trocou 1 por 0 e voltou à esquerda propagando o vai-um.', EN: 'Carry: flipped 1 to 0 and moved left to keep carrying.', ES: 'Acarreo: cambió 1 por 0 y volvió a la izquierda.', DE: 'Übertrag: 1 zu 0 geändert und nach links weiter.', RU: 'Перенос: заменила 1 на 0 и пошла влево.' },
+        'carry,0': { PT: 'Somou +1: trocou 0 por 1, parou e aceitou.', EN: 'Added +1: flipped 0 to 1, halted and accepted.', ES: 'Sumó +1: cambió 0 por 1, paró y aceptó.', DE: '+1 addiert: 0 zu 1 geändert, Stopp und akzeptiert.', RU: 'Прибавила +1: заменила 0 на 1, стоп и принято.' },
+        'carry,_': { PT: 'Novo dígito: escreveu 1 à esquerda, parou e aceitou.', EN: 'New digit: wrote leading 1, halted and accepted.', ES: 'Nuevo dígito: escribió 1, paró y aceptó.', DE: 'Neue Stelle: 1 geschrieben, Stopp und akzeptiert.', RU: 'Новый разряд: записала 1, стоп и принято.' }
+      },
+      binary_dec: {
+        'q0,0':    { PT: 'Manteve 0, avançou para a direita procurando o fim.', EN: 'Kept 0, moved right scanning for the end.', ES: 'Mantuvo 0, avanzó a la derecha buscando el final.', DE: '0 behalten, nach rechts zum Ende.', RU: 'Оставила 0, пошла вправо к концу.' },
+        'q0,1':    { PT: 'Manteve 1, avançou para a direita procurando o fim.', EN: 'Kept 1, moved right scanning for the end.', ES: 'Mantuvo 1, avanzó a la derecha buscando el final.', DE: '1 behalten, nach rechts zum Ende.', RU: 'Оставила 1, пошла вправо к концу.' },
+        'q0,_':    { PT: 'Chegou ao fim; voltou à esquerda para pedir empréstimo.', EN: 'Reached the end; stepped left to borrow −1.', ES: 'Llegó al final; volvió a la izquierda para restar −1.', DE: 'Ende erreicht; nach links zum Borgen (−1).', RU: 'Конец числа; шаг влево для заёма (−1).' },
+        'borrow,0':{ PT: 'Empréstimo: trocou 0 por 1 e seguiu à esquerda.', EN: 'Borrow: flipped 0 to 1 and moved left.', ES: 'Préstamo: cambió 0 por 1 y siguió a la izquierda.', DE: 'Borgen: 0 zu 1 geändert und nach links.', RU: 'Заём: заменила 0 на 1 и пошла влево.' },
+        'borrow,1':{ PT: 'Subtraiu 1: trocou 1 por 0, parou e aceitou.', EN: 'Subtracted 1: flipped 1 to 0, halted and accepted.', ES: 'Restó 1: cambió 1 por 0, paró y aceptó.', DE: '1 subtrahiert: 1 zu 0, Stopp und akzeptiert.', RU: 'Вычла 1: заменила 1 на 0, стоп и принято.' },
+        'borrow,_':{ PT: 'Underflow (não dá para subtrair de 0); parou e rejeitou.', EN: 'Underflow (cannot subtract from 0); halted and rejected.', ES: 'Underflow (no se puede restar de 0); rechazó.', DE: 'Unterlauf (0 nicht verkleinerbar); abgelehnt.', RU: 'Недополнение (нельзя вычесть из 0); отклонено.' }
+      },
+      flip_bits: {
+        'q0,0': { PT: 'Inverteu 0 para 1 e avançou para a direita.', EN: 'Flipped 0 to 1 and moved right.', ES: 'Invirtió 0 a 1 y avanzó a la derecha.', DE: '0 zu 1 invertiert und nach rechts.', RU: 'Инвертировала 0 в 1 и пошла вправо.' },
+        'q0,1': { PT: 'Inverteu 1 para 0 e avançou para a direita.', EN: 'Flipped 1 to 0 and moved right.', ES: 'Invirtió 1 a 0 y avanzó a la derecha.', DE: '1 zu 0 invertiert und nach rechts.', RU: 'Инвертировала 1 в 0 и пошла вправо.' },
+        'q0,_': { PT: 'Fim da fita: todos os bits invertidos, parou e aceitou.', EN: 'End of tape: all bits flipped, halted and accepted.', ES: 'Fin de cinta: bits invertidos, paró y aceptó.', DE: 'Bandende: alle Bits invertiert, akzeptiert.', RU: 'Конец ленты: все биты инвертированы, принято.' }
+      },
+      unary_add: {
+        'q0,1':   { PT: 'Manteve 1 do primeiro número e avançou à direita.', EN: 'Kept 1 of first number and moved right.', ES: 'Mantuvo 1 del primer número y avanzó.', DE: '1 der ersten Zahl behalten, nach rechts.', RU: 'Оставила 1 первого числа, сдвиг вправо.' },
+        'q0,+':   { PT: 'Substituiu "+" por 1 unindo os blocos e foi até o fim.', EN: 'Replaced "+" with 1 to join blocks, scanning right.', ES: 'Reemplazó "+" por 1 uniendo bloques.', DE: '"+" durch 1 ersetzt, nach rechts zum Ende.', RU: 'Заменила "+" на 1, объединив блоки.' },
+        'end,1':  { PT: 'Percorreu os 1s do segundo número para a direita.', EN: 'Scanned 1s of second number to the right.', ES: 'Recorrió los 1s del segundo número.', DE: '1en der zweiten Zahl nach rechts.', RU: 'Прошла по 1 второго числа вправо.' },
+        'end,_':  { PT: 'Chegou ao fim; voltou 1 célula para apagar o 1 extra.', EN: 'Reached the end; stepped left to erase the extra 1.', ES: 'Llegó al final; volvió para borrar el 1 extra.', DE: 'Ende erreicht; zurück um die Extra-1 zu löschen.', RU: 'Конец ленты; шаг влево, чтобы стереть лишнюю 1.' },
+        'erase,1':{ PT: 'Apagou o 1 excedente, parou e aceitou a soma.', EN: 'Erased the extra 1, halted and accepted sum.', ES: 'Borró el 1 extra, paró y aceptó la suma.', DE: 'Extra-1 gelöscht, Stopp und akzeptiert.', RU: 'Стёрла лишнюю 1, стоп и принято.' },
+        'erase,_':{ PT: 'Sem 1 extra para apagar; parou e rejeitou.', EN: 'No extra 1 to erase; halted and rejected.', ES: 'Sin 1 extra; paró y rechazó.', DE: 'Keine Extra-1; Stopp und abgelehnt.', RU: 'Нет лишней 1; стоп и отклонено.' }
+      },
+      palindrome: {
+        'q0,0':    { PT: 'Apagou o 0 inicial e foi à direita buscar o 0 final.', EN: 'Erased leading 0, scanning right for trailing 0.', ES: 'Borró 0 inicial, buscando 0 final.', DE: 'Führende 0 gelöscht, sucht letzte 0.', RU: 'Стёрла 0 в начале, ищет 0 в конце.' },
+        'q0,1':    { PT: 'Apagou o 1 inicial e foi à direita buscar o 1 final.', EN: 'Erased leading 1, scanning right for trailing 1.', ES: 'Borró 1 inicial, buscando 1 final.', DE: 'Führende 1 gelöscht, sucht letzte 1.', RU: 'Стёрла 1 в начале, ищет 1 в конце.' },
+        'q0,_':    { PT: 'Fita vazia: simetria confirmada, aceitou.', EN: 'Empty tape: symmetry confirmed, accepted.', ES: 'Cinta vacía: palíndromo confirmado, aceptó.', DE: 'Leeres Band: Palindrom bestätigt.', RU: 'Пустая лента: палиндром подтверждён.' },
+        'find0,0': { PT: 'Manteve 0 e seguiu à direita até o fim.', EN: 'Kept 0, scanning right to the end.', ES: 'Mantuvo 0, buscando el final.', DE: '0 behalten, weiter nach rechts.', RU: 'Оставила 0, идёт вправо к концу.' },
+        'find0,1': { PT: 'Manteve 1 e seguiu à direita até o fim.', EN: 'Kept 1, scanning right to the end.', ES: 'Mantuvo 1, buscando el final.', DE: '1 behalten, weiter nach rechts.', RU: 'Оставила 1, идёт вправо к концу.' },
+        'find0,_': { PT: 'Chegou ao fim; voltou à esquerda para conferir 0.', EN: 'Reached the end; stepped left to verify 0.', ES: 'Llegó al final; volvió para verificar 0.', DE: 'Ende erreicht; zurück um 0 zu prüfen.', RU: 'Конец слова; шаг влево для проверки 0.' },
+        'check0,0':{ PT: 'Casou 0 com 0! Apagou e voltou ao início.', EN: 'Matched 0 with 0! Erased and rewinding left.', ES: '¡Coincidió 0 con 0! Borró y vuelve al inicio.', DE: '0 passt zu 0! Gelöscht, zurück zum Start.', RU: 'Совпало 0 и 0! Стёрла и возврат влево.' },
+        'check0,_':{ PT: 'Símbolo central único; palíndromo aceito.', EN: 'Single center symbol; palindrome accepted.', ES: 'Símbolo central único; aceptado.', DE: 'Einzelnes Mittelsymbol; akzeptiert.', RU: 'Центральный символ; палиндром принят.' },
+        'check0,1':{ PT: 'Esperava 0 mas leu 1; não é palíndromo, rejeitou.', EN: 'Expected 0 but read 1; not a palindrome, rejected.', ES: 'Esperaba 0 pero leyó 1; rechazado.', DE: '0 erwartet aber 1 gelesen; abgelehnt.', RU: 'Ожидала 0, но прочла 1; отклонено.' },
+        'find1,0': { PT: 'Manteve 0 e seguiu à direita até o fim.', EN: 'Kept 0, scanning right to the end.', ES: 'Mantuvo 0, buscando el final.', DE: '0 behalten, weiter nach rechts.', RU: 'Оставила 0, идёт вправо к концу.' },
+        'find1,1': { PT: 'Manteve 1 e seguiu à direita até o fim.', EN: 'Kept 1, scanning right to the end.', ES: 'Mantuvo 1, buscando el final.', DE: '1 behalten, weiter nach rechts.', RU: 'Оставила 1, идёт вправо к концу.' },
+        'find1,_': { PT: 'Chegou ao fim; voltou à esquerda para conferir 1.', EN: 'Reached the end; stepped left to verify 1.', ES: 'Llegó al final; volvió para verificar 1.', DE: 'Ende erreicht; zurück um 1 zu prüfen.', RU: 'Конец слова; шаг влево для проверки 1.' },
+        'check1,1':{ PT: 'Casou 1 com 1! Apagou e voltou ao início.', EN: 'Matched 1 with 1! Erased and rewinding left.', ES: '¡Coincidió 1 con 1! Borró y vuelve al inicio.', DE: '1 passt zu 1! Gelöscht, zurück zum Start.', RU: 'Совпало 1 и 1! Стёрла и возврат влево.' },
+        'check1,_':{ PT: 'Símbolo central único; palíndromo aceito.', EN: 'Single center symbol; palindrome accepted.', ES: 'Símbolo central único; aceptado.', DE: 'Einzelnes Mittelsymbol; akzeptiert.', RU: 'Центральный символ; палиндром принят.' },
+        'check1,0':{ PT: 'Esperava 1 mas leu 0; não é palíndromo, rejeitou.', EN: 'Expected 1 but read 0; not a palindrome, rejected.', ES: 'Esperaba 1 pero leyó 0; rechazado.', DE: '1 erwartet aber 0 gelesen; abgelehnt.', RU: 'Ожидала 1, но прочла 0; отклонено.' },
+        'back,0':  { PT: 'Voltando à esquerda sobre 0 até o próximo par.', EN: 'Rewinding left past 0 to next pair.', ES: 'Volviendo a la izquierda sobre 0.', DE: 'Zurück nach links über 0.', RU: 'Возврат влево через 0.' },
+        'back,1':  { PT: 'Voltando à esquerda sobre 1 até o próximo par.', EN: 'Rewinding left past 1 to next pair.', ES: 'Volviendo a la izquierda sobre 1.', DE: 'Zurück nach links über 1.', RU: 'Возврат влево через 1.' },
+        'back,_':  { PT: 'Chegou ao início restante; avançou para nova comparação.', EN: 'Reached remaining start; stepped right to compare next pair.', ES: 'Llegó al inicio; avanzó para el siguiente par.', DE: 'Start erreicht; nach rechts für nächstes Paar.', RU: 'Дошла до начала; шаг вправо для новой пары.' }
+      },
+      parity_even: {
+        'even,0': { PT: 'Leu 0: contagem de 1s segue par; avançou à direita.', EN: 'Read 0: 1-count stays even; moved right.', ES: 'Leyó 0: sigue par; avanzó a la derecha.', DE: '0 gelesen: bleibt gerade; nach rechts.', RU: 'Прочла 0: чётность сохраняется; вправо.' },
+        'even,1': { PT: 'Leu 1: contagem de 1s ficou ímpar; avançou à direita.', EN: 'Read 1: 1-count is now odd; moved right.', ES: 'Leyó 1: ahora es impar; avanzó a la derecha.', DE: '1 gelesen: jetzt ungerade; nach rechts.', RU: 'Прочла 1: стало нечётно; вправо.' },
+        'even,_': { PT: 'Fim da fita com número par de 1s; aceitou.', EN: 'End of tape with even number of 1s; accepted.', ES: 'Fin de cinta con cantidad par de 1s; aceptó.', DE: 'Bandende mit gerader Anzahl 1en; akzeptiert.', RU: 'Конец ленты, чётное число 1; принято.' },
+        'odd,0':  { PT: 'Leu 0: contagem de 1s segue ímpar; avançou à direita.', EN: 'Read 0: 1-count stays odd; moved right.', ES: 'Leyó 0: sigue impar; avanzó a la derecha.', DE: '0 gelesen: bleibt ungerade; nach rechts.', RU: 'Прочла 0: остаётся нечётно; вправо.' },
+        'odd,1':  { PT: 'Leu 1: contagem de 1s voltou a ser par; avançou à direita.', EN: 'Read 1: 1-count is back to even; moved right.', ES: 'Leyó 1: volvió a ser par; avanzó a la derecha.', DE: '1 gelesen: wieder gerade; nach rechts.', RU: 'Прочла 1: снова чётно; вправо.' },
+        'odd,_':  { PT: 'Fim da fita com número ímpar de 1s; rejeitou.', EN: 'End of tape with odd number of 1s; rejected.', ES: 'Fin de cinta con cantidad impar de 1s; rechazó.', DE: 'Bandende mit ungerader Anzahl 1en; abgelehnt.', RU: 'Конец ленты, нечётное число 1; отклонено.' }
+      },
+      anbn: {
+        'q0,a':       { PT: 'Marcou "a" como "X" e avançou à direita para buscar um "b".', EN: 'Marked "a" as "X", scanning right for a "b".', ES: 'Marcó "a" como "X", buscando un "b".', DE: '"a" als "X" markiert, sucht ein "b".', RU: 'Пометила "a" как "X", ищет "b" справа.' },
+        'q0,Y':       { PT: 'Sem mais "a"; avançou para conferir se só restam "Y".', EN: 'No more "a"; checking only "Y" markers remain.', ES: 'Sin más "a"; comprobando que solo queden "Y".', DE: 'Kein "a" mehr; prüft ob nur "Y" übrig sind.', RU: 'Буквы "a" кончились; проверяет остаток.' },
+        'q0,_':       { PT: 'Palavra vazia equilibrada; aceitou.', EN: 'Balanced empty word; accepted.', ES: 'Palabra vacía equilibrada; aceptó.', DE: 'Leeres Wort ausgeglichen; akzeptiert.', RU: 'Пустое слово сбалансировано; принято.' },
+        'q0,b':       { PT: 'Encontrou "b" antes da hora; rejeitou.', EN: 'Unexpected "b" out of order; rejected.', ES: '"b" fuera de orden; rechazó.', DE: 'Unerwartetes "b"; abgelehnt.', RU: 'Неожиданный "b"; отклонено.' },
+        'seek_b,a':   { PT: 'Pulou "a" seguindo à direita atrás de "b".', EN: 'Skipped "a" moving right to find "b".', ES: 'Saltó "a" buscando "b".', DE: '"a" übersprungen, sucht "b".', RU: 'Пропустила "a", ищет "b".' },
+        'seek_b,Y':   { PT: 'Pulou "Y" já pareado e seguiu à direita.', EN: 'Skipped matched "Y" moving right.', ES: 'Saltó "Y" ya emparejado.', DE: 'Markiertes "Y" übersprungen.', RU: 'Пропустила помеченный "Y".' },
+        'seek_b,b':   { PT: 'Achou "b"! Marcou como "Y" e voltou à esquerda.', EN: 'Found "b"! Marked as "Y" and rewinding left.', ES: '¡Encontró "b"! Marcó como "Y" y vuelve.', DE: '"b" gefunden! Als "Y" markiert, zurück.', RU: 'Нашла "b"! Пометила "Y" и назад.' },
+        'seek_b,_':   { PT: 'Faltou "b" para parear com "a"; rejeitou.', EN: 'Missing matching "b"; rejected.', ES: 'Falta "b" para emparejar; rechazó.', DE: 'Passendes "b" fehlt; abgelehnt.', RU: 'Не хватает "b"; отклонено.' },
+        'back,a':     { PT: 'Voltando à esquerda sobre "a" até o "X".', EN: 'Rewinding left past "a" to marker "X".', ES: 'Volviendo sobre "a" hasta "X".', DE: 'Zurück über "a" bis "X".', RU: 'Возврат влево через "a" к "X".' },
+        'back,Y':     { PT: 'Voltando à esquerda sobre "Y" até o "X".', EN: 'Rewinding left past "Y" to marker "X".', ES: 'Volviendo sobre "Y" hasta "X".', DE: 'Zurück über "Y" bis "X".', RU: 'Возврат влево через "Y" к "X".' },
+        'back,X':     { PT: 'Encontrou "X"; avançou 1 casa para o próximo "a".', EN: 'Hit "X"; stepped right for the next "a".', ES: 'Llegó a "X"; avanzó al siguiente "a".', DE: '"X" erreicht; weiter zum nächsten "a".', RU: 'Дошла до "X"; шаг вправо к следующему "a".' },
+        'check_end,Y':{ PT: 'Conferiu "Y" válido e seguiu à direita.', EN: 'Verified valid "Y" moving right.', ES: 'Verificó "Y" válido.', DE: 'Gültiges "Y" geprüft.', RU: 'Проверила "Y", идёт вправо.' },
+        'check_end,_':{ PT: 'Todos os "a" e "b" pareados! Parou e aceitou.', EN: 'All "a" and "b" matched! Halted and accepted.', ES: '¡Todos emparejados! Aceptó.', DE: 'Alle "a" und "b" gepaart! Akzeptiert.', RU: 'Все "a" и "b" совпали! Принято.' },
+        'check_end,a':{ PT: '"a" fora de ordem após "b"; rejeitou.', EN: 'Stray "a" after "b"; rejected.', ES: '"a" fuera de lugar; rechazó.', DE: '"a" nach "b"; abgelehnt.', RU: 'Лишняя "a" после "b"; отклонено.' },
+        'check_end,b':{ PT: 'Sobrou "b" sem "a" correspondente; rejeitou.', EN: 'Extra unmatched "b"; rejected.', ES: 'Sobró "b" sin pareja; rechazó.', DE: 'Überzähliges "b"; abgelehnt.', RU: 'Лишняя "b" без пары; отклонено.' }
+      },
+      div3: {
+        'rem0,0': { PT: 'Resto 0 + bit 0 → resto segue 0; avançou à direita.', EN: 'Rem 0 + bit 0 → rem stays 0; moved right.', ES: 'Resto 0 + 0 → resto 0; avanzó.', DE: 'Rest 0 + 0 → Rest 0; nach rechts.', RU: 'Ост. 0 + 0 → ост. 0; вправо.' },
+        'rem0,1': { PT: 'Resto 0 + bit 1 → resto vira 1; avançou à direita.', EN: 'Rem 0 + bit 1 → rem becomes 1; moved right.', ES: 'Resto 0 + 1 → resto 1; avanzó.', DE: 'Rest 0 + 1 → Rest 1; nach rechts.', RU: 'Ост. 0 + 1 → ост. 1; вправо.' },
+        'rem0,_': { PT: 'Fim da fita com resto 0: divisível por 3! Aceitou.', EN: 'End of tape with rem 0: divisible by 3! Accepted.', ES: 'Fin con resto 0: ¡divisible por 3! Aceptó.', DE: 'Ende mit Rest 0: durch 3 teilbar! Akzeptiert.', RU: 'Конец, остаток 0: делится на 3! Принято.' },
+        'rem1,0': { PT: 'Resto 1 + bit 0 → resto vira 2; avançou à direita.', EN: 'Rem 1 + bit 0 → rem becomes 2; moved right.', ES: 'Resto 1 + 0 → resto 2; avanzó.', DE: 'Rest 1 + 0 → Rest 2; nach rechts.', RU: 'Ост. 1 + 0 → ост. 2; вправо.' },
+        'rem1,1': { PT: 'Resto 1 + bit 1 → resto volta a 0; avançou à direita.', EN: 'Rem 1 + bit 1 → rem returns to 0; moved right.', ES: 'Resto 1 + 1 → resto 0; avanzó.', DE: 'Rest 1 + 1 → Rest 0; nach rechts.', RU: 'Ост. 1 + 1 → ост. 0; вправо.' },
+        'rem1,_': { PT: 'Fim da fita com resto 1: não divide por 3. Rejeitou.', EN: 'End of tape with rem 1: not divisible by 3. Rejected.', ES: 'Fin con resto 1: no divisible. Rechazó.', DE: 'Ende mit Rest 1: nicht teilbar. Abgelehnt.', RU: 'Конец, остаток 1: не делится. Отклонено.' },
+        'rem2,0': { PT: 'Resto 2 + bit 0 → resto vira 1; avançou à direita.', EN: 'Rem 2 + bit 0 → rem becomes 1; moved right.', ES: 'Resto 2 + 0 → resto 1; avanzó.', DE: 'Rest 2 + 0 → Rest 1; nach rechts.', RU: 'Ост. 2 + 0 → ост. 1; вправо.' },
+        'rem2,1': { PT: 'Resto 2 + bit 1 → resto segue 2; avançou à direita.', EN: 'Rem 2 + bit 1 → rem stays 2; moved right.', ES: 'Resto 2 + 1 → resto 2; avanzó.', DE: 'Rest 2 + 1 → Rest 2; nach rechts.', RU: 'Ост. 2 + 1 → ост. 2; вправо.' },
+        'rem2,_': { PT: 'Fim da fita com resto 2: não divide por 3. Rejeitou.', EN: 'End of tape with rem 2: not divisible by 3. Rejected.', ES: 'Fin con resto 2: no divisible. Rechazó.', DE: 'Ende mit Rest 2: nicht teilbar. Abgelehnt.', RU: 'Конец, остаток 2: не делится. Отклонено.' }
+      },
+      bb3: {
+        'A,_': { PT: 'Escreveu 1 na célula vazia, moveu à direita e foi para B.', EN: 'Wrote 1 on blank cell, moved right to state B.', ES: 'Escribió 1, movió a la derecha a B.', DE: '1 geschrieben, nach rechts zu B.', RU: 'Записала 1, вправо в состояние B.' },
+        'A,1': { PT: 'Manteve 1, moveu à direita e encerrou (aceitou).', EN: 'Kept 1, moved right and halted (accepted).', ES: 'Mantuvo 1, movió a la derecha y paró.', DE: '1 behalten, nach rechts und Stopp.', RU: 'Оставила 1, вправо и останов (принято).' },
+        'B,_': { PT: 'Manteve vazio, moveu à direita e foi para C.', EN: 'Kept blank, moved right to state C.', ES: 'Mantuvo vacío, movió a la derecha a C.', DE: 'Leer gelassen, nach rechts zu C.', RU: 'Оставила пусто, вправо в состояние C.' },
+        'B,1': { PT: 'Manteve 1 e continuou à direita em B.', EN: 'Kept 1 and stayed in B moving right.', ES: 'Mantuvo 1 y siguió a la derecha en B.', DE: '1 behalten und rechts weiter in B.', RU: 'Оставила 1 и пошла вправо в B.' },
+        'C,_': { PT: 'Escreveu 1 na célula vazia e voltou à esquerda em C.', EN: 'Wrote 1 on blank cell and moved left in C.', ES: 'Escribió 1 y volvió a la izquierda en C.', DE: '1 geschrieben und nach links in C.', RU: 'Записала 1 и пошла влево в C.' },
+        'C,1': { PT: 'Manteve 1, moveu à esquerda e voltou para A.', EN: 'Kept 1, moved left returning to state A.', ES: 'Mantuvo 1, movió a la izquierda a A.', DE: '1 behalten, nach links zurück zu A.', RU: 'Оставила 1, влево в состояние A.' }
+      }
+    };
+
+    /* =====================================================================
+       9 BUILT-IN PROGRAMS (FLAT LIST, ZERO CATEGORIES)
+       ===================================================================== */
+    const PROGRAMS = [
+      {
+        id: 'binary_inc', defaultInput: '1011',
+        samples: [{ v: '1011', ok: true }, { v: '111', ok: true }, { v: '1000', ok: true }, { v: '0', ok: true }],
+        initialState: 'q0', acceptStates: ['accept'], rejectStates: ['reject'],
+        rules: [
+          { state: 'q0', read: '0', next: 'q0', write: '0', move: 'R' },
+          { state: 'q0', read: '1', next: 'q0', write: '1', move: 'R' },
+          { state: 'q0', read: '_', next: 'carry', write: '_', move: 'L' },
+          { state: 'carry', read: '1', next: 'carry', write: '0', move: 'L' },
+          { state: 'carry', read: '0', next: 'accept', write: '1', move: 'S' },
+          { state: 'carry', read: '_', next: 'accept', write: '1', move: 'S' }
+        ]
+      },
+      {
+        id: 'binary_dec', defaultInput: '1010',
+        samples: [{ v: '1010', ok: true }, { v: '1000', ok: true }, { v: '1', ok: true }, { v: '0', ok: false }],
+        initialState: 'q0', acceptStates: ['accept'], rejectStates: ['reject'],
+        rules: [
+          { state: 'q0', read: '0', next: 'q0', write: '0', move: 'R' },
+          { state: 'q0', read: '1', next: 'q0', write: '1', move: 'R' },
+          { state: 'q0', read: '_', next: 'borrow', write: '_', move: 'L' },
+          { state: 'borrow', read: '0', next: 'borrow', write: '1', move: 'L' },
+          { state: 'borrow', read: '1', next: 'accept', write: '0', move: 'S' },
+          { state: 'borrow', read: '_', next: 'reject', write: '_', move: 'S' }
+        ]
+      },
+      {
+        id: 'flip_bits', defaultInput: '10110',
+        samples: [{ v: '10110', ok: true }, { v: '1111', ok: true }, { v: '0010', ok: true }],
+        initialState: 'q0', acceptStates: ['accept'], rejectStates: ['reject'],
+        rules: [
+          { state: 'q0', read: '0', next: 'q0', write: '1', move: 'R' },
+          { state: 'q0', read: '1', next: 'q0', write: '0', move: 'R' },
+          { state: 'q0', read: '_', next: 'accept', write: '_', move: 'S' }
+        ]
+      },
+      {
+        id: 'unary_add', defaultInput: '111+11',
+        samples: [{ v: '111+11', ok: true }, { v: '11+1', ok: true }, { v: '1+111', ok: true }, { v: '111+', ok: false }],
+        initialState: 'first', acceptStates: ['accept'], rejectStates: ['reject'],
+        rules: [
+          { state: 'first', read: '1', next: 'q0', write: '1', move: 'R' },
+          { state: 'first', read: '+', next: 'reject', write: '+', move: 'S' },
+          { state: 'q0', read: '1', next: 'q0', write: '1', move: 'R' },
+          { state: 'q0', read: '+', next: 'operand', write: '1', move: 'R' },
+          { state: 'operand', read: '1', next: 'end', write: '1', move: 'R' },
+          { state: 'operand', read: '_', next: 'reject', write: '_', move: 'S' },
+          { state: 'end', read: '1', next: 'end', write: '1', move: 'R' },
+          { state: 'end', read: '_', next: 'erase', write: '_', move: 'L' },
+          { state: 'erase', read: '1', next: 'accept', write: '_', move: 'S' },
+          { state: 'erase', read: '_', next: 'reject', write: '_', move: 'S' }
+        ]
+      },
+      {
+        id: 'palindrome', defaultInput: '10101',
+        samples: [{ v: '10101', ok: true }, { v: '1001', ok: true }, { v: '110', ok: false }, { v: '1010', ok: false }],
+        initialState: 'q0', acceptStates: ['accept'], rejectStates: ['reject'],
+        rules: [
+          { state: 'q0', read: '0', next: 'find0', write: '_', move: 'R' },
+          { state: 'q0', read: '1', next: 'find1', write: '_', move: 'R' },
+          { state: 'q0', read: '_', next: 'accept', write: '_', move: 'S' },
+          { state: 'find0', read: '0', next: 'find0', write: '0', move: 'R' },
+          { state: 'find0', read: '1', next: 'find0', write: '1', move: 'R' },
+          { state: 'find0', read: '_', next: 'check0', write: '_', move: 'L' },
+          { state: 'check0', read: '0', next: 'back', write: '_', move: 'L' },
+          { state: 'check0', read: '_', next: 'accept', write: '_', move: 'S' },
+          { state: 'check0', read: '1', next: 'reject', write: '1', move: 'S' },
+          { state: 'find1', read: '0', next: 'find1', write: '0', move: 'R' },
+          { state: 'find1', read: '1', next: 'find1', write: '1', move: 'R' },
+          { state: 'find1', read: '_', next: 'check1', write: '_', move: 'L' },
+          { state: 'check1', read: '1', next: 'back', write: '_', move: 'L' },
+          { state: 'check1', read: '_', next: 'accept', write: '_', move: 'S' },
+          { state: 'check1', read: '0', next: 'reject', write: '0', move: 'S' },
+          { state: 'back', read: '0', next: 'back', write: '0', move: 'L' },
+          { state: 'back', read: '1', next: 'back', write: '1', move: 'L' },
+          { state: 'back', read: '_', next: 'q0', write: '_', move: 'R' }
+        ]
+      },
+      {
+        id: 'parity_even', defaultInput: '1010',
+        samples: [{ v: '1010', ok: true }, { v: '1111', ok: true }, { v: '10110', ok: false }, { v: '1', ok: false }],
+        initialState: 'even', acceptStates: ['accept'], rejectStates: ['reject'],
+        rules: [
+          { state: 'even', read: '0', next: 'even', write: '0', move: 'R' },
+          { state: 'even', read: '1', next: 'odd', write: '1', move: 'R' },
+          { state: 'even', read: '_', next: 'accept', write: '_', move: 'S' },
+          { state: 'odd', read: '0', next: 'odd', write: '0', move: 'R' },
+          { state: 'odd', read: '1', next: 'even', write: '1', move: 'R' },
+          { state: 'odd', read: '_', next: 'reject', write: '_', move: 'S' }
+        ]
+      },
+      {
+        id: 'anbn', defaultInput: 'aabb',
+        samples: [{ v: 'aabb', ok: true }, { v: 'aaabbb', ok: true }, { v: 'aabbb', ok: false }, { v: 'ba', ok: false }],
+        initialState: 'q0', acceptStates: ['accept'], rejectStates: ['reject'],
+        rules: [
+          { state: 'q0', read: 'a', next: 'seek_b', write: 'X', move: 'R' },
+          { state: 'q0', read: 'Y', next: 'check_end', write: 'Y', move: 'R' },
+          { state: 'q0', read: '_', next: 'accept', write: '_', move: 'S' },
+          { state: 'q0', read: 'b', next: 'reject', write: 'b', move: 'S' },
+          { state: 'seek_b', read: 'a', next: 'seek_b', write: 'a', move: 'R' },
+          { state: 'seek_b', read: 'Y', next: 'seek_b', write: 'Y', move: 'R' },
+          { state: 'seek_b', read: 'b', next: 'back', write: 'Y', move: 'L' },
+          { state: 'seek_b', read: '_', next: 'reject', write: '_', move: 'S' },
+          { state: 'back', read: 'a', next: 'back', write: 'a', move: 'L' },
+          { state: 'back', read: 'Y', next: 'back', write: 'Y', move: 'L' },
+          { state: 'back', read: 'X', next: 'q0', write: 'X', move: 'R' },
+          { state: 'check_end', read: 'Y', next: 'check_end', write: 'Y', move: 'R' },
+          { state: 'check_end', read: '_', next: 'accept', write: '_', move: 'S' },
+          { state: 'check_end', read: 'a', next: 'reject', write: 'a', move: 'S' },
+          { state: 'check_end', read: 'b', next: 'reject', write: 'b', move: 'S' }
+        ]
+      },
+      {
+        id: 'div3', defaultInput: '110',
+        samples: [{ v: '110', ok: true, note: '6' }, { v: '1001', ok: true, note: '9' }, { v: '11', ok: true, note: '3' }, { v: '101', ok: false, note: '5' }, { v: '10', ok: false, note: '2' }],
+        initialState: 'rem0', acceptStates: ['accept'], rejectStates: ['reject'],
+        rules: [
+          { state: 'rem0', read: '0', next: 'rem0', write: '0', move: 'R' },
+          { state: 'rem0', read: '1', next: 'rem1', write: '1', move: 'R' },
+          { state: 'rem0', read: '_', next: 'accept', write: '_', move: 'S' },
+          { state: 'rem1', read: '0', next: 'rem2', write: '0', move: 'R' },
+          { state: 'rem1', read: '1', next: 'rem0', write: '1', move: 'R' },
+          { state: 'rem1', read: '_', next: 'reject', write: '_', move: 'S' },
+          { state: 'rem2', read: '0', next: 'rem1', write: '0', move: 'R' },
+          { state: 'rem2', read: '1', next: 'rem2', write: '1', move: 'R' },
+          { state: 'rem2', read: '_', next: 'reject', write: '_', move: 'S' }
+        ]
+      },
+      {
+        id: 'bb3', defaultInput: '',
+        samples: [{ v: '', labelKey: 'emptyLabel', ok: true }],
+        initialState: 'A', acceptStates: ['accept'], rejectStates: ['reject'],
+        rules: [
+          { state: 'A', read: '_', next: 'B', write: '1', move: 'R' },
+          { state: 'A', read: '1', next: 'accept', write: '1', move: 'R' },
+          { state: 'B', read: '_', next: 'C', write: '_', move: 'R' },
+          { state: 'B', read: '1', next: 'B', write: '1', move: 'R' },
+          { state: 'C', read: '_', next: 'C', write: '1', move: 'L' },
+          { state: 'C', read: '1', next: 'A', write: '1', move: 'L' }
+        ]
+      }
+    ];
+
+    let TAPE_MIN = -22;
+    let TAPE_MAX = 22;
+    const CELL_W = 68;
+
+    let currentLang = localStorage.getItem('turing_lab_lang') || 'PT';
+    if (!I18N[currentLang]) currentLang = 'PT';
+
+    let audioEnabled = true;
+    let audioCtx = null;
+    let gridMoving = true;
+
+    let activeProgram = PROGRAMS[0];
+    let tape = new Map();
+    let head = 0;
+    let headTravel = 0;
+    let state = 'q0';
+    let stepCount = 0;
+    let budget = 100;
+    let status = 'READY';
+    let history = [];
+    let journal = [];
+    let lastRuleIdx = -1;
+    let runTimer = null;
+    let flashCell = null;
+    let journalFilter = 'all';
+
+    function t() { return I18N[currentLang]; }
+    function moveLabel(m) { return t().moves[m] || m; }
+    function stateGloss(s) {
+      const g = Object.hasOwn(t().states,s) && t().states[s];
+      return g ? `${s} · ${g}` : s;
+    }
+    function explainRule(progId, r) {
+      if(progId==='div3' && r.read!=='_') return '(2 × '+r.state.slice(-1)+' + '+r.read+') mod 3 = '+r.next.slice(-1)+' → '+r.next;
+      const table = HUMAN_RULES[progId];
+      if (table) {
+        const key = `${r.state},${r.read}`;
+        if (table[key] && table[key][currentLang]) return table[key][currentLang];
+      }
+      return t().customDesc(r.state, r.read, r.write, r.move, r.next);
+    }
+
+    function playTone(freq = 640, dur = 0.024, type = 'triangle', vol = 0.045) {
+      if (!audioEnabled) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(110, freq * 0.35), audioCtx.currentTime + dur);
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + dur);
+      } catch (e) {}
+    }
+
+    function showToast(msg, kind = 'normal') {
+      const box = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const cls = kind === 'ok' ? 'border-[#1D6A40] text-[#1D6A40]' : kind === 'err' ? 'border-[#9B2226] text-[#9B2226]' : 'border-[#1A1916] text-[#1A1916]';
+      el.className = `pointer-events-auto bg-[#FCFBF7] border ${cls} px-3 py-2 font-mono-tab text-[11px] font-bold shadow-[0_3px_0_rgba(26,25,22,0.14)]`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.2s'; setTimeout(() => el.remove(), 220); }, 2500);
+    }
+
+    function readTape(pos) { return tape.has(pos) ? tape.get(pos) : '_'; }
+    function formatSym(s) { return s === '_' ? '·' : s; }
+
+
+    const $ = id => document.getElementById(id);
+    const lang = (...texts) => texts[['PT','EN','ES','DE','RU'].indexOf(currentLang)];
+    let generation = 0, trace = [], pending = false, choicePath = [], original = '';
+    function matches() {
+      return activeProgram.rules.filter(r => r.state === state && r.read === readTape(head));
+    }
+    function findNextRuleIdx() {
+      if (status==='LIMIT' || activeProgram.acceptStates.includes(state) || activeProgram.rejectStates.includes(state)) return -1;
+      return activeProgram.rules.indexOf(matches()[trace[stepCount]?.[0] ?? 0]);
+    }
+    function serializeProgramToTm(p) {
+      return ['start '+p.initialState,'accept '+p.acceptStates[0],'reject '+p.rejectStates[0],
+        ...p.rules.map(r=>[r.state,r.read,r.next,r.write,r.move].join(' '))].join('\n');
+    }
+    function parseTmText(text) {
+      const rules=[], meta=Object.create(null);
+      for(let raw of text.split(/\r?\n/)){
+        let line=raw.split('#')[0].trim();
+        if(!line || line.startsWith('//') || /^name:/.test(line)) continue;
+        const directive=line.match(/^(tapes|start|accept|reject|blank):?\s+([\w.-]+)$/);
+        if(directive) {
+          if(directive[1] in meta) throw Error(t().toastInvalid);
+          meta[directive[1]]=directive[2]; continue;
+        }
+        const parts=line.replace(/->|[|→,]/g,' ').trim().split(/\s+/);
+        const [state,read,next,write,move]=parts;
+        if(parts.length!==5 || ![state,next].every(x=>/^[\w.-]{1,40}$/.test(x)) ||
+           ![read,write].every(x=>x.length===1 && !/[<>&"']/.test(x)) || !/^[LRS]$/.test(move)) throw Error(t().toastInvalid);
+        rules.push({state,read,next,write,move});
+      }
+      if(meta.tapes && meta.tapes!=='1') throw Error('Multitape → java -jar engine.jar gui');
+      const names=[meta.start||'q0',meta.accept||'accept',meta.reject||'reject'];
+      if(new Set(names).size!==3 || !rules.length || rules.length>256 || (meta.blank && meta.blank!=='_')) throw Error(t().toastInvalid);
+      return {rules,initialState:names[0],acceptStates:[names[1]],rejectStates:[names[2]]};
+    }
+    async function compute(action) {
+      const response=await fetch(action,{method:'POST',headers:{'X-Lab':'1'},
+        body:[budget,original,choicePath.join(','),serializeProgramToTm(activeProgram)].join('\n')});
+      if(!response.ok) throw Error(await response.text());
+      return response.json();
+    }
+    setInterval(()=>compute('ping').catch(()=>stopRun()),30000);
+    async function prepare() {
+      const version=++generation;
+      pending=true; trace=[]; renderAll();
+      const alphabet={binary_inc:/^[01]+$/,binary_dec:/^[01]+$/,flip_bits:/^[01]*$/,unary_add:/^[1+]*$/,palindrome:/^[01]*$/,parity_even:/^[01]*$/,anbn:/^[ab]*$/,div3:/^[01]+$/,bb3:/^$/};
+      if(alphabet[activeProgram.id] && !alphabet[activeProgram.id].test(original)) {
+        $('status-text').textContent=lang('ENTRADA INVÁLIDA','INVALID INPUT','ENTRADA INVÁLIDA','UNGÜLTIGE EINGABE','ОШИБКА ВВОДА');
+        $('live-rule-human').textContent=t().programs[activeProgram.id].desc;
+        return;
+      }
+      try {
+        const data=await compute('trace');
+        if(version!==generation) return;
+        trace=data.trace; pending=false; renderAll();
+      } catch(e) {
+        if(version===generation) { showToast(e.message,'err'); $('status-text').textContent='ERROR'; }
+      }
+    }
+    function resetMachine(useDefaultInput = false) {
+      stopRun();
+      if (useDefaultInput && activeProgram.defaultInput !== undefined) {
+        document.getElementById('tape-input').value = activeProgram.defaultInput;
+      }
+      const raw = original = $('tape-input').value.trim(); choicePath=[];
+      budget = Math.min(5000, Math.max(1, parseInt($('budget-input').value, 10) || 100));
+      document.getElementById('budget-input').value = budget;
+
+      tape = new Map();
+      for (let i = 0; i < raw.length; i++) if(raw[i]!=='_') tape.set(i, raw[i]);
+
+      head = 0;
+      headTravel = 0;
+      state = activeProgram.initialState;
+      stepCount = 0;
+      status = 'READY';
+      history = [];
+      journal = [];
+      lastRuleIdx = -1;
+      flashCell = null;
+
+      $('bfs-output').textContent=t().bfsPrompt;
+      $('cpu-output').textContent=t().cpuPrompt;
+      renderCommandStrip(); prepare();
+      playTone(430, 0.03);
+    }
+
+    function stepMachine() {
+      if(pending || ['LIMIT','NO_RULE','ACCEPTED','REJECTED'].includes(status)) return false;
+      if (activeProgram.acceptStates.includes(state)) { status = 'ACCEPTED'; stopRun(); renderAll(); return false; }
+      if (activeProgram.rejectStates.includes(state)) { status = 'REJECTED'; stopRun(); renderAll(); return false; }
+      if (stepCount >= budget) {
+        status = 'LIMIT'; stopRun();
+        journal.push({ stop: true, step: stepCount, kind: 'warn', msg: `${t().statusLimit} (${budget})` });
+        renderAll(); return false;
+      }
+      const idx = findNextRuleIdx();
+      const sym = readTape(head);
+      if (idx === -1 || !trace[stepCount]) {
+        status = 'NO_RULE'; stopRun();
+        journal.push({ stop: true, step: stepCount, kind: 'warn', msg: `${t().statusNoRule}: (${state}, ${formatSym(sym)})` });
+        renderAll(); return false;
+      }
+
+      history.push({ old: sym, head, headTravel, state, stepCount, lastRuleIdx, journalLen: journal.length });
+
+      const r = activeProgram.rules[idx];
+      lastRuleIdx = idx;
+      if (r.write === '_') tape.delete(head); else tape.set(head, r.write);
+      flashCell = head;
+      stepCount++;
+
+      const nextHead = trace[stepCount-1][1];
+      if (nextHead !== head) headTravel++;
+
+      journal.push({
+        stop: false, step: stepCount, rule: r, progId: activeProgram.id,
+        from: r.state, to: r.next, read: r.read, write: r.write, move: r.move, headAfter: nextHead
+      });
+      head = nextHead;
+      state = r.next;
+      playTone(r.write !== r.read ? 780 : 580, 0.02);
+
+      if (activeProgram.acceptStates.includes(state)) {
+        status = 'ACCEPTED'; stopRun();
+        journal.push({ stop: true, step: stepCount, kind: 'ok', msg: t().statusAccepted });
+        playTone(880, 0.09, 'sine', 0.05);
+      } else if (activeProgram.rejectStates.includes(state)) {
+        status = 'REJECTED'; stopRun();
+        journal.push({ stop: true, step: stepCount, kind: 'err', msg: t().statusRejected });
+        playTone(220, 0.11, 'sawtooth', 0.03);
+      }
+
+      if(stepCount===budget && !['ACCEPTED','REJECTED'].includes(status)) {
+        status='LIMIT';stopRun();journal.push({stop:true,step:stepCount,kind:'warn',msg:t().statusLimit});
+      }
+      renderAll();
+      return true;
+    }
+
+    function undoStep() {
+      if (!history.length) return;
+      stopRun();
+      const s = history.pop();
+      if(s.old==='_') tape.delete(s.head); else tape.set(s.head,s.old);
+      head = s.head; headTravel = s.headTravel; state = s.state;
+      stepCount = s.stepCount; lastRuleIdx = s.lastRuleIdx;
+      journal = journal.slice(0, s.journalLen);
+      status = 'READY';
+      playTone(340, 0.02);
+      renderAll();
+    }
+
+    function rewindToStep(idx) {
+      if (idx < 0 || idx >= history.length) return;
+      stopRun();
+      const s = history[idx];
+      for(let i=history.length-1;i>=idx;i--) {
+        const h=history[i]; if(h.old==='_') tape.delete(h.head); else tape.set(h.head,h.old);
+      }
+      head = s.head; headTravel = s.headTravel; state = s.state;
+      stepCount = s.stepCount; lastRuleIdx = s.lastRuleIdx;
+      journal = journal.slice(0, s.journalLen);
+      history = history.slice(0, idx);
+      status = 'READY';
+      playTone(360, 0.025);
+      renderAll();
+    }
+
+    function startRun() {
+      if(pending || status==='RUNNING') return;
+      if (['ACCEPTED', 'REJECTED', 'LIMIT', 'NO_RULE'].includes(status)) return;
+      status = 'RUNNING';
+      renderMeta();
+      const loop = () => {
+        if (status !== 'RUNNING') return;
+        if(matches().length>1){stopRun();renderMeta();showToast(lang('Escolha uma regra e clique em Passo.','Choose a rule and step.','Elija una regla.','Regel auswählen.','Выберите правило.'));return;}
+        const ok = stepMachine();
+        if (ok && status === 'RUNNING') {
+          const sps = parseInt(document.getElementById('speed-slider').value, 10) || 6;
+          runTimer = setTimeout(loop, Math.round(1000 / sps));
+        }
+      };
+      loop();
+    }
+
+    function stopRun() {
+      if (runTimer) { clearTimeout(runTimer); runTimer = null; }
+      if (status === 'RUNNING') status = 'PAUSED';
+    }
+
+    function selectProgram(progId) {
+      const found = PROGRAMS.find(p => p.id === progId);
+      if (!found) return;
+      activeProgram = found;
+      document.getElementById('custom-file-badge').classList.add('hidden');
+      document.getElementById('program-select').value = found.id;
+      renderCommandStrip();
+      resetMachine(true);
+    }
+
+    function buildTapeDOM() {
+      const strip = document.getElementById('tape-strip');
+      strip.innerHTML = '';
+      for (let i = TAPE_MIN; i <= TAPE_MAX; i++) {
+        const cell = document.createElement('div');
+        cell.className = 'tape-cell';
+        cell.dataset.idx = i;
+        cell.innerHTML = `
+          <div class="sprocket-hole"></div>
+          <div class="font-mono-tab text-[9px] text-[#8D877B] leading-none -mt-1">${i}</div>
+          <div class="cell-sym font-mono-tab text-2xl font-bold leading-none select-none"></div>
+          <div class="sprocket-hole"></div>
+        `;
+        cell.addEventListener('click', () => {
+          if (status==='RUNNING' || stepCount || i<0 || i>original.length || i>=256 || activeProgram.id==='bb3') return;
+          const cycle=[...new Set([...activeProgram.rules.map(r=>r.read).filter(x=>!['_','X','Y'].includes(x)),...(i>=original.length-1?['_']:[])])];
+          const next=cycle[(cycle.indexOf(readTape(i))+1)%cycle.length];
+          const source=original.padEnd(i+1,'_');
+          $('tape-input').value=(source.slice(0,i)+next+source.slice(i+1)).replace(/_+$/,'');
+          resetMachine(false);
+        });
+        strip.appendChild(cell);
+      }
+    }
+
+    function renderTape() {
+      if(head<TAPE_MIN+11 || head>TAPE_MAX-11) {
+        TAPE_MIN=head-22; TAPE_MAX=head+22; buildTapeDOM();
+        $('tape-strip').style.transition='none';
+        $('tape-strip').style.transform='translateX(-1530px)';
+        void $('tape-strip').offsetWidth; $('tape-strip').style.transition='';
+      }
+      const strip = document.getElementById('tape-strip');
+      strip.querySelectorAll('.tape-cell').forEach(c => {
+        const i = parseInt(c.dataset.idx, 10);
+        const sym = readTape(i);
+        const el = c.querySelector('.cell-sym');
+        el.textContent = formatSym(sym);
+        el.style.color = sym === '_' ? '#B0A99B' : i === head ? '#C8351B' : '#1A1916';
+        if (flashCell === i) { c.classList.remove('cell-flash'); void c.offsetWidth; c.classList.add('cell-flash'); }
+      });
+      flashCell = null;
+      const offsetIndex = head - TAPE_MIN;
+      strip.style.transform = `translateX(${-(offsetIndex * CELL_W + CELL_W / 2)}px)`;
+    }
+
+    function renderMeta() {
+      const tr = t();
+      document.getElementById('meta-state').textContent = stateGloss(state);
+      document.getElementById('meta-step').textContent = `${stepCount} / ${budget}`;
+      document.getElementById('meta-undo').textContent = history.length;
+      document.getElementById('meta-head').textContent = head;
+      document.getElementById('meta-occupied').textContent = tape.size;
+
+      const span=$('span');
+      span.hidden = !tape.size || (status==='RUNNING' && tape.size<16);
+      if(!span.hidden){
+        const lo=Math.min(...tape.keys()), hi=Math.max(...tape.keys());
+        span.textContent='… ·  ['+lo+' … '+hi+']  '+Array.from({length:hi-lo+1},(_,i)=>formatSym(readTape(lo+i))).join('')+'  · …';
+      }
+      const stamp = document.getElementById('status-stamp');
+      const dot = document.getElementById('status-dot');
+      const txt = document.getElementById('status-text');
+      const map = {
+        READY:    [tr.statusReady, '', 'bg-[#5E5A50]'],
+        RUNNING:  [tr.statusRunning, 'st-running', 'bg-[#9A6510] dot-pulse'],
+        PAUSED:   [tr.statusPaused, '', 'bg-[#5E5A50]'],
+        ACCEPTED: [tr.statusAccepted, 'st-accepted', 'bg-[#1D6A40]'],
+        REJECTED: [tr.statusRejected, 'st-rejected', 'bg-[#9B2226]'],
+        LIMIT:    [tr.statusLimit, 'st-warn', 'bg-[#9A6510]'],
+        NO_RULE:  [tr.statusNoRule, 'st-warn', 'bg-[#9A6510]']
+      };
+      const [label, cls, dotCls] = map[status] || map.READY;
+      stamp.className = `status-stamp ${cls}`;
+      dot.className = `w-2 h-2 rounded-full ${dotCls}`;
+      txt.textContent = label;
+
+      const done = ['ACCEPTED', 'REJECTED', 'LIMIT', 'NO_RULE'].includes(status);
+      document.getElementById('btn-run').disabled = status === 'RUNNING' || done;
+      document.getElementById('btn-pause').disabled = status !== 'RUNNING';
+      document.getElementById('btn-step').disabled = status === 'RUNNING' || done;
+      document.getElementById('btn-undo').disabled = history.length === 0 || status === 'RUNNING';
+
+      $('btn-run-bfs').disabled=pending;
+      $('btn-run-cpu').disabled=pending || activeProgram.id!=='binary_inc';
+      if(pending) { $('branch').disabled=true; $('btn-run').disabled=true; $('btn-step').disabled=true; }
+      const alternatives=matches(), select=$('branch');
+      select.disabled=pending; select.hidden=alternatives.length<2;
+      select.replaceChildren(...alternatives.map((r,i)=>new Option(i+' → '+r.next+' / '+r.write+' '+r.move,i)));
+      select.selectedIndex=trace[stepCount]?.[0]??0;
+      // Live Rule Readout Strip (Human-language right after move/state)
+      const badge = document.getElementById('live-rule-badge');
+      const tech = document.getElementById('live-rule-tech');
+      const human = document.getElementById('live-rule-human');
+      const nIdx = findNextRuleIdx();
+      if (nIdx >= 0) {
+        const r = activeProgram.rules[nIdx];
+        badge.textContent = tr.badgeNext;
+        badge.className = 'font-mono-tab text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 border border-[#2B4C65] text-[#2B4C65] bg-[rgba(43,76,101,0.08)]';
+        tech.textContent = `${r.state} · [${formatSym(r.read)}] → [${formatSym(r.write)}] · ${moveLabel(r.move)} → ${stateGloss(r.next)}`;
+        human.textContent = explainRule(activeProgram.id, r);
+      } else if (lastRuleIdx >= 0) {
+        const r = activeProgram.rules[lastRuleIdx];
+        badge.textContent = tr.badgeLast;
+        badge.className = 'font-mono-tab text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 border border-[#C8351B] text-[#C8351B] bg-[rgba(200,53,27,0.08)]';
+        tech.textContent = `${r.state} · [${formatSym(r.read)}] → [${formatSym(r.write)}] · ${moveLabel(r.move)} → ${stateGloss(r.next)}`;
+        human.textContent = explainRule(activeProgram.id, r);
+      } else {
+        badge.textContent = tr.badgeHalt;
+        badge.className = 'font-mono-tab text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 border border-[#5E5A50] text-[#5E5A50] bg-[#E5E0D5]';
+        tech.textContent = stateGloss(state);
+        human.textContent = status === 'ACCEPTED' ? tr.statusAccepted : status === 'REJECTED' ? tr.statusRejected : '—';
+      }
+    }
+
+    function renderCommandStrip() {
+      const tr = t();
+      const strip = document.getElementById('command-library-strip');
+      strip.innerHTML = '';
+
+      // FLAT 9-PROGRAM BUTTON ROW — ZERO CATEGORY HEADERS
+      PROGRAMS.forEach(p => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `cmd-chip ${activeProgram.id === p.id ? 'active' : ''}`;
+        btn.textContent = tr.programs[p.id].name;
+        btn.addEventListener('click', () => selectProgram(p.id));
+        strip.appendChild(btn);
+      });
+
+      const meta = tr.programs[activeProgram.id];
+      document.getElementById('cmd-desc-title').textContent = meta ? `${meta.name}:` : '';
+      document.getElementById('cmd-desc-text').textContent = meta ? meta.desc : '';
+
+      const sampleBar = document.getElementById('sample-chips-bar');
+      sampleBar.innerHTML = '';
+      if (activeProgram.samples && activeProgram.samples.length) {
+        const sl = document.createElement('span');
+        sl.className = 'font-mono-tab text-[9.5px] font-bold uppercase tracking-wider text-[#5E5A50] mr-1';
+        sl.textContent = tr.samplesLabel;
+        sampleBar.appendChild(sl);
+        activeProgram.samples.forEach(s => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `sample-chip ${s.ok === true ? 'ok-hint' : s.ok === false ? 'no-hint' : ''}`;
+          const label = s.labelKey ? tr[s.labelKey] : s.v;
+          const note = s.note ? ` (${s.note})` : '';
+          const badge = s.ok === true ? '✓' : s.ok === false ? '✗' : '';
+          b.innerHTML = `<span>${label}${note}</span>${badge ? `<strong>${badge}</strong>` : ''}`;
+          b.addEventListener('click', () => {
+            document.getElementById('tape-input').value = s.v;
+            resetMachine(false);
+          });
+          sampleBar.appendChild(b);
+        });
+      }
+    }
+
+    function renderRules() {
+      const tbody = document.getElementById('rules-tbody');
+      const nextIdx = findNextRuleIdx();
+      document.getElementById('rule-count-badge').textContent = t().ruleCount(activeProgram.rules.length);
+      tbody.innerHTML = '';
+      activeProgram.rules.forEach((r, idx) => {
+        const row = document.createElement('tr');
+        row.className = idx === lastRuleIdx ? 'rule-row rule-last' : idx === nextIdx ? 'rule-row rule-next' : 'rule-row';
+        row.innerHTML = `
+          <td class="py-2 px-3 font-mono-tab font-semibold whitespace-nowrap">${r.state}</td>
+          <td class="py-2 px-2.5 text-center font-mono-tab">${formatSym(r.read)}</td>
+          <td class="py-2 px-2.5 text-center font-mono-tab font-bold">${formatSym(r.write)}</td>
+          <td class="py-2 px-3 whitespace-nowrap font-mono-tab text-[11px]"><span class="px-1.5 py-0.5 border border-[#CFCAC0] bg-[#F8F6F0]">${moveLabel(r.move)}</span></td>
+          <td class="py-2 px-3 font-mono-tab text-[11px] text-[#2B4C65] font-semibold whitespace-nowrap">${stateGloss(r.next)}</td>
+          <td class="py-2 px-3 text-[#1A1916] leading-snug">${explainRule(activeProgram.id, r)}</td>
+        `;
+        tbody.appendChild(row);
+      });
+    }
+
+    function renderJournal() {
+      const list = document.getElementById('journal-list');
+      document.getElementById('journal-count-badge').textContent = t().stepCount(stepCount);
+      const items = journal.filter(e => {
+        if (e.stop || journalFilter === 'all') return true;
+        if (journalFilter === 'writes') return e.read !== e.write;
+        if (journalFilter === 'transitions') return e.from !== e.to;
+        return true;
+      });
+      if (!items.length) {
+        list.innerHTML = `<div class="p-6 text-center text-[#5E5A50]">${t().journalEmpty}</div>`;
+        return;
+      }
+      list.innerHTML = '';
+      items.slice(-300).forEach(entry => {
+        const row = document.createElement('div');
+        if (entry.stop) {
+          const c = entry.kind === 'ok' ? 'text-[#1D6A40] bg-[rgba(29,106,64,0.1)]' : entry.kind === 'err' ? 'text-[#9B2226] bg-[rgba(155,34,38,0.1)]' : 'text-[#9A6510] bg-[rgba(154,101,16,0.1)]';
+          row.className = `px-3 py-2 font-mono-tab font-bold ${c}`;
+          row.textContent = `#${entry.step}  ${entry.msg}`;
+        } else {
+          row.className = 'px-3 py-2 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 hover:bg-[#EFECE4] cursor-pointer';
+          const desc = explainRule(entry.progId || activeProgram.id, entry.rule);
+          row.innerHTML = `
+            <div class="flex flex-wrap items-center gap-1.5 font-mono-tab text-[11px] shrink-0">
+              <span class="text-[#8D877B] w-5 text-right">${String(entry.step).padStart(2, '0')}</span>
+              <span class="px-1.5 py-0.5 bg-[#E5E0D5] border border-[#CFCAC0] font-semibold">${entry.from} → ${entry.to}</span>
+              <span class="px-1.5 py-0.5 border border-[#CFCAC0]">${formatSym(entry.read)}→${formatSym(entry.write)}</span>
+              <span class="px-1.5 py-0.5 border border-[#CFCAC0] bg-[#F8F6F0] font-semibold">${moveLabel(entry.move)}</span>
+            </div>
+            <div class="text-[#1A1916] leading-snug">${desc}</div>
+          `;
+          row.addEventListener('click', () => rewindToStep(entry.step - 1));
+        }
+        list.appendChild(row);
+      });
+      list.scrollTop = list.scrollHeight;
+    }
+
+    function renderGraph() {
+      const svg = document.getElementById('state-graph-svg');
+      const set = new Set([activeProgram.initialState]);
+      activeProgram.rules.forEach(r => { set.add(r.state); set.add(r.next); });
+      const states = Array.from(set);
+      const cx = 410, cy = 145;
+      const rx = Math.min(310, 90 + states.length * 36);
+      const ry = Math.min(78, 55 + states.length * 7);
+      const pos = Object.create(null);
+      states.forEach((s, i) => {
+        const ang = (i / Math.max(1, states.length)) * Math.PI * 2 - Math.PI;
+        pos[s] = {
+          x: states.length === 1 ? cx : cx + Math.cos(ang) * rx,
+          y: states.length <= 2 ? cy : cy + Math.sin(ang) * ry
+        };
+      });
+
+      let out = `<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#5E5A50"/></marker></defs>`;
+      activeProgram.rules.forEach((r, idx) => {
+        const a = pos[r.state], b = pos[r.next];
+        const isLast = idx === lastRuleIdx;
+        const stroke = isLast ? '#C8351B' : '#5E5A50';
+        const sw = isLast ? 2.3 : 1.1;
+        if (r.state === r.next) {
+          out += `<path d="M ${a.x - 10} ${a.y - 22} C ${a.x - 28} ${a.y - 68}, ${a.x + 28} ${a.y - 68}, ${a.x + 10} ${a.y - 22}" fill="none" stroke="${stroke}" stroke-width="${sw}" marker-end="url(#arr)"/>`;
+        } else {
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - 18;
+          out += `<path d="M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}" fill="none" stroke="${stroke}" stroke-width="${sw}" opacity="${isLast ? 1 : 0.65}" marker-end="url(#arr)"/>`;
+        }
+      });
+
+      states.forEach(s => {
+        const p = pos[s];
+        const isAct = s === state;
+        const isAcc = activeProgram.acceptStates.includes(s);
+        const isRej = activeProgram.rejectStates.includes(s);
+        const fill = isAct ? '#C8351B' : '#FCFBF7';
+        const stroke = isAcc ? '#1D6A40' : isRej ? '#9B2226' : isAct ? '#C8351B' : '#1A1916';
+        const tc = isAct ? '#FCFBF7' : '#1A1916';
+        out += `<circle cx="${p.x}" cy="${p.y}" r="24" fill="${fill}" stroke="${stroke}" stroke-width="${isAcc || isRej ? 2.8 : 1.6}"/>`;
+        out += `<text x="${p.x}" y="${p.y + 3.5}" text-anchor="middle" font-family="IBM Plex Mono" font-size="10" font-weight="700" fill="${tc}">${s}</text>`;
+      });
+      svg.innerHTML = out;
+    }
+
+
+    async function runBFS() {
+      const v=generation;
+      try {
+        const r=await compute('search'); if(v!==generation)return;
+        const label=lang('Menor caminho de aceitação','Shortest accepting path','Camino mínimo de aceptación','Kürzester akzeptierender Pfad','Кратчайший принимающий путь');
+        $('bfs-output').textContent=t().bfsVisited+' '+r.expanded+' · '+r.status+' / '+r.reason+
+          (r.status==='ACCEPTED'?' · '+label+' = '+r.path.length+(new Set(activeProgram.rules.map(r=>r.state+','+r.read)).size<activeProgram.rules.length?' · δ ['+r.path.join(', ')+']':''):'');
+      }catch(e){showToast(e.message,'err')}
+    }
+    async function runCpuCompare() {
+      const v=generation;
+      try {
+        const r=await compute('cpu'); if(v!==generation)return;
+        $('cpu-output').innerHTML='<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div class="border p-3"><strong>CPU · LOAD / ADD / STORE / HALT</strong><br>'+r.cpu+' · '+r.instructions+' → '+r.b+'₁₀</div><div class="border p-3"><strong>'+t().cpuLabelTm+'</strong><br>'+r.tm+' · '+t().stepCount(r.steps)+' → '+r.a+'₂</div></div><p class="mt-4">'+(r.equal?'✓ '+r.a+'₂ = '+r.b+'₁₀':r.tm+' / '+r.cpu)+'</p><p>'+t().cpuPrompt+'</p>';
+      }catch(e){$('cpu-output').textContent=e.message}
+    }
+    function renderHistory() {
+      const tr = t();
+      const tpl = serializeProgramToTm(PROGRAMS[0]);
+      document.getElementById('history-content').innerHTML = `
+        <p class="border p-3 text-xs leading-relaxed">${lang('Neste modelo, a fita é indexada pelos inteiros e se estende nos dois sentidos. A janela acompanha o cabeçote. Células ausentes valem branco (·). A implementação usa endereços de 64 bits e memória finita. S mantém o cabeçote imóvel. A transição ainda pode alterar o estado e o símbolo. Aceitar, rejeitar, ficar sem regra e atingir o limite de execução são resultados distintos. O limite não demonstra um laço infinito.','The tape extends both ways. Unwritten cells are blank. Java uses signed 64-bit addresses. S means stay. A step limit does not prove nontermination.','La cinta se extiende en ambos sentidos. S mantiene la posición. El límite no demuestra un ciclo.','Das Band ist beidseitig unbeschränkt. S hält die Position. Ein Limit beweist keine Schleife.','Лента бесконечна в обе стороны. S сохраняет позицию. Лимит не доказывает цикл.')}</p>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-5 border-b border-[#CFCAC0]">
+          <div class="lg:col-span-6">
+            <h2 class="font-mono-tab text-[11px] font-bold uppercase tracking-wider text-[#C8351B] mb-3">${tr.hSecA}</h2>
+            <div class="flex flex-col gap-3">
+              ${tr.hTimeline.map(([y, txt]) => `
+                <div class="flex gap-3 text-xs leading-relaxed">
+                  <span class="font-mono-tab font-bold text-[#C8351B] w-20 shrink-0">${y}</span>
+                  <span>${txt}</span>
+                </div>`).join('')}
+            </div>
+          </div>
+          <div class="lg:col-span-6">
+            <h2 class="font-mono-tab text-[11px] font-bold uppercase tracking-wider text-[#C8351B] mb-3">${tr.hSecB}</h2>
+            <div class="border border-[#CFCAC0] bg-[#FCFBF7] p-2">
+              <svg viewBox="0 0 540 160" class="w-full h-auto block">
+                <rect x="30" y="24" width="480" height="38" fill="#EFECE4" stroke="#1A1916" stroke-width="1.4"/>
+                ${[0,1,2,3,4,5,6,7].map(i=>`<line x1="${30+i*60}" y1="24" x2="${30+i*60}" y2="62" stroke="#CFCAC0"/>`).join('')}
+                <text x="120" y="49" text-anchor="middle" font-family="IBM Plex Mono" font-size="14" font-weight="700">1</text>
+                <text x="180" y="49" text-anchor="middle" font-family="IBM Plex Mono" font-size="14" font-weight="700">0</text>
+                <text x="240" y="49" text-anchor="middle" font-family="IBM Plex Mono" font-size="14" font-weight="700" fill="#C8351B">1</text>
+                <text x="300" y="49" text-anchor="middle" font-family="IBM Plex Mono" font-size="14" font-weight="700">1</text>
+                <rect x="210" y="20" width="60" height="46" fill="none" stroke="#C8351B" stroke-width="2.2"/>
+                <line x1="240" y1="66" x2="240" y2="98" stroke="#C8351B" stroke-width="2"/>
+                <rect x="145" y="98" width="190" height="44" fill="#F8F6F0" stroke="#1A1916" stroke-width="1.4"/>
+                <text x="240" y="118" text-anchor="middle" font-family="IBM Plex Mono" font-size="10.5" font-weight="700">CONTROL UNIT (q) + δ</text>
+                <text x="240" y="133" text-anchor="middle" font-family="IBM Plex Mono" font-size="9.5" fill="#5E5A50">${moveLabel('L')} / ${moveLabel('R')}</text>
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <div class="pb-5 border-b border-[#CFCAC0]">
+          <h2 class="font-mono-tab text-[11px] font-bold uppercase tracking-wider text-[#C8351B] mb-3">${tr.hSecC}</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            ${tr.hSteps.map(([h, d]) => `
+              <div class="border border-[#CFCAC0] bg-[#FCFBF7] p-3">
+                <div class="font-mono-tab text-[10.5px] font-bold text-[#C8351B]">${h}</div>
+                <p class="text-xs text-[#5E5A50] mt-1">${d}</p>
+              </div>`).join('')}
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-6 flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <h2 class="font-mono-tab text-[11px] font-bold uppercase tracking-wider text-[#C8351B]">${tr.hSecD}</h2>
+              <button type="button" id="btn-try-1011" class="key-btn key-btn-primary !py-1 !px-2.5 !text-[10px]">${tr.hTry1011}</button>
+            </div>
+            <p class="font-mono-tab text-[11px] text-[#5E5A50] leading-relaxed border border-[#CFCAC0] bg-[#FCFBF7] p-3">
+              1. q0[1]→1, ${moveLabel('R')} · 2. q0[0]→0, ${moveLabel('R')} · 3. q0[1]→1, ${moveLabel('R')} · 4. q0[1]→1, ${moveLabel('R')}<br/>
+              5. q0[_]→carry, ${moveLabel('L')} · 6. carry[1]→0, ${moveLabel('L')} · 7. carry[1]→0, ${moveLabel('L')}<br/>
+              8. carry[0]→<strong class="text-[#1D6A40]">accept, 1, ${moveLabel('S')}</strong> ⇒ <strong>1100</strong>
+            </p>
+          </div>
+          <div class="lg:col-span-6 flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <h2 class="font-mono-tab text-[11px] font-bold uppercase tracking-wider text-[#C8351B]">${tr.hSecE}</h2>
+              <button type="button" id="btn-copy-tpl" class="key-btn !py-1 !px-2.5 !text-[10px]">${tr.hCopyBtn}</button>
+            </div>
+            <pre class="bg-[#E5E0D5] border border-[#CFCAC0] p-3 font-mono-tab text-[11px] overflow-x-auto leading-relaxed">${tpl}</pre>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('btn-try-1011').addEventListener('click', () => {
+        selectProgram('binary_inc');
+        switchTab('rules');
+      });
+      document.getElementById('btn-copy-tpl').addEventListener('click', () => {
+        const ta = document.createElement('textarea');
+        ta.value = tpl; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+        showToast(t().toastCopied, 'ok');
+      });
+    }
+
+    $('branch').onchange=()=>{ stopRun(); choicePath=trace.slice(0,stepCount).map(x=>x[0]); choicePath.push(+$('branch').value); prepare(); };
+    $('tape-input').oninput=()=>resetMachine(false);
+    $('budget-input').onchange=()=>resetMachine(false);
+    $('budget-input').oninput=()=>{if($('budget-input').value)resetMachine(false)};
+    function renderAll() {
+      renderTape();
+      renderMeta();
+      renderRules();
+      if(!$('panel-journal').classList.contains('hidden')) renderJournal();
+      renderGraph();
+    }
+
+    function applyLanguage(lang) {
+      currentLang = lang;
+      localStorage.setItem('turing_lab_lang', lang);
+      document.documentElement.lang = lang.toLowerCase();
+      const tr = t();
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.dataset.i18n;
+        if (typeof tr[k] === 'string') el.textContent = tr[k];
+      });
+      document.getElementById('grid-toggle-label').textContent = tr.gridLabel;
+      document.getElementById('lang-flag-current').innerHTML = FLAGS[lang];
+      document.getElementById('lang-code-current').textContent = lang;
+
+      // Flat <select> dropdown (no optgroups)
+      const sel = document.getElementById('program-select');
+      const curId = activeProgram.id;
+      sel.innerHTML = '';
+      PROGRAMS.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = tr.programs[p.id].name;
+        sel.appendChild(opt);
+      });
+      sel.value = curId;
+
+      document.getElementById('bfs-output').textContent = tr.bfsPrompt;
+      document.getElementById('cpu-output').textContent = tr.cpuPrompt;
+
+      renderCommandStrip();
+      renderHistory();
+      renderAll();
+      if(pending) prepare();
+    }
+
+    function buildLangMenu() {
+      const menu = document.getElementById('lang-menu');
+      menu.innerHTML = '';
+      ['PT', 'EN', 'ES', 'DE', 'RU'].forEach(code => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'w-full px-3 py-1.5 flex items-center gap-2 text-left font-mono-tab text-[11px] hover:bg-[#E5E0D5] border-b border-[#CFCAC0] last:border-b-0';
+        b.innerHTML = `${FLAGS[code]}<span class="font-bold w-6">${code}</span><span class="font-sans text-[#5E5A50]">${LANG_NAMES[code]}</span>`;
+        b.addEventListener('click', () => { applyLanguage(code); menu.classList.add('hidden'); });
+        menu.appendChild(b);
+      });
+    }
+
+    function switchTab(id) {
+      if(id==='journal') renderJournal();
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('hidden', p.id !== `panel-${id}`));
+      if (id === 'graph') renderGraph();
+    }
+
+    function exportTmFile() {
+      const content = serializeProgramToTm(activeProgram);
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${activeProgram.id || 'machine'}.tm`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(a.href);
+    }
+
+    document.getElementById('btn-lang').addEventListener('click', e => {
+      e.stopPropagation();
+      document.getElementById('lang-menu').classList.toggle('hidden');
+    });
+    document.addEventListener('click', () => document.getElementById('lang-menu').classList.add('hidden'));
+
+    document.getElementById('btn-grid-toggle').addEventListener('click', () => {
+      gridMoving = !gridMoving;
+      document.getElementById('bg-lines-stage').classList.toggle('paused', !gridMoving);
+      document.getElementById('btn-grid-toggle').classList.toggle('key-btn-active', !gridMoving);
+    });
+
+    document.getElementById('btn-audio-toggle').addEventListener('click', () => {
+      audioEnabled = !audioEnabled;
+      document.getElementById('audio-icon').textContent = audioEnabled ? '●' : '○';
+      document.getElementById('audio-icon').style.color = audioEnabled ? '#C8351B' : '#8D877B';
+    });
+
+    document.getElementById('program-select').addEventListener('change', e => selectProgram(e.target.value));
+    document.getElementById('btn-reset').addEventListener('click', () => resetMachine(false));
+    document.getElementById('btn-run').addEventListener('click', startRun);
+    document.getElementById('btn-pause').addEventListener('click', () => { stopRun(); renderMeta(); });
+    document.getElementById('btn-step').addEventListener('click', () => stepMachine());
+    document.getElementById('btn-undo').addEventListener('click', undoStep);
+    document.getElementById('speed-slider').addEventListener('input', e => { document.getElementById('speed-val').textContent = e.target.value; });
+
+    document.getElementById('btn-export-tm').addEventListener('click', exportTmFile);
+    document.getElementById('btn-open-tm').addEventListener('click', () => document.getElementById('tm-file-input').click());
+    document.getElementById('tm-file-input').addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        let parsed;
+        try {parsed=parseTmText(String(reader.result))} catch(e){showToast(e.message,'err');return}
+        $('program-select').selectedIndex=-1;
+        if (!parsed.rules.length) { showToast(t().toastInvalid, 'err'); return; }
+        activeProgram = { id: 'custom', defaultInput: document.getElementById('tape-input').value, samples: [], ...parsed };
+        document.getElementById('custom-file-name').textContent = file.name;
+        document.getElementById('custom-file-badge').classList.remove('hidden');
+        resetMachine(false);
+        showToast(t().toastLoaded(file.name), 'ok');
+      };
+      if(file.size>65536) {showToast('64 KiB','err');return}
+      reader.readAsText(file);
+      e.target.value = '';
+    });
+
+    document.getElementById('btn-clear-custom').addEventListener('click', () => {
+      document.getElementById('custom-file-badge').classList.add('hidden');
+      selectProgram(PROGRAMS[0].id);
+    });
+
+    document.querySelectorAll('.filter-chip').forEach(b => {
+      b.addEventListener('click', () => {
+        journalFilter = b.dataset.jfilter;
+        document.querySelectorAll('.filter-chip').forEach(c => c.classList.toggle('active', c === b));
+        renderJournal();
+      });
+    });
+
+    document.getElementById('btn-run-bfs').addEventListener('click', runBFS);
+    document.getElementById('btn-run-cpu').addEventListener('click', runCpuCompare);
+    document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+
+    window.addEventListener('keydown', e => {
+      if (pending || e.ctrlKey || e.metaKey || e.altKey || ['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName)) return;
+      if (e.code === 'Space') { e.preventDefault(); status === 'RUNNING' ? (stopRun(), renderMeta()) : startRun(); }
+      else if (e.code === 'ArrowRight') { e.preventDefault(); stopRun(); stepMachine(); }
+      else if (e.code === 'ArrowLeft') { e.preventDefault(); undoStep(); }
+      else if (e.key.toLowerCase() === 'r') { e.preventDefault(); resetMachine(false); }
+    });
+
+    window.addEventListener('load', () => {
+      buildLangMenu();
+      buildTapeDOM();
+      applyLanguage(currentLang);
+      resetMachine(true);
+    });
+  </script>
+</body>
+</html>

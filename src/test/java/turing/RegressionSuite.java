@@ -42,6 +42,29 @@ public final class RegressionSuite {
         checkpointFiles();
         storedProgramModel();
         labSession();
+        bidirectionalLab();
+    }
+
+    private static void bidirectionalLab() {
+        for (String direction : List.of("L", "R")) {
+            int sign = direction.equals("L") ? -1 : 1;
+            String rule = "q0 _ q0 1 " + direction;
+            var machine = new Machine(program(rule), "", 5000);
+            for (int i = 0; i < 5000; i++) machine.step(0);
+            eq(sign * 5000L, machine.tape(0).head());
+            eq(5000, machine.tape(0).nonBlankCells());
+            eq('_', machine.tape(0).read());
+            for (int i = 0; i < 5000; i++) machine.undo();
+            eq(0L, machine.tape(0).head());
+            eq("", machine.tape(0).contents());
+            String trace = WebLab.compute("trace", "5000\n\n\n" + rule);
+            check(trace.contains("[0," + sign * 5000 + "]"), "unclamped web head");
+            check(trace.contains("LIMIT"), "a budget is not rejection");
+        }
+        String fork = "10\n\n1\nq0 _ q0 _ S\nq0 _ accept 1 S";
+        check(WebLab.compute("trace", fork).contains("ACCEPTED"), "selected alternative");
+        check(WebLab.compute("search", fork).contains("ACCEPTING_PATH"), "web BFS");
+        check(WebLab.compute("trace", "2\n0\n\nq0 1 accept 1 S").contains("UNDEFINED"), "missing rule");
     }
 
     private static void labSession() throws IOException {
