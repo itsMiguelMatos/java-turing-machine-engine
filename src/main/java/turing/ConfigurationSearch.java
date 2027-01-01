@@ -66,7 +66,7 @@ final class ConfigurationSearch {
     private static SearchReport search(Definition def, String input, SearchOptions options,
                                        ExecutorService pool, int workers) {
         var program = CompiledProgram.compile(def);
-        Objects.requireNonNull(input);
+        def.validateInput(Objects.requireNonNull(input));
         Objects.requireNonNull(options);
         var cells = PersistentCells.EMPTY;
         for (int i = 0; i < input.length(); i++) {

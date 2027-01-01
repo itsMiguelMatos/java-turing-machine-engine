@@ -1,3 +1,5 @@
+sigma 01
+gamma 01_
 tapes 1
 start q0
 accept accept

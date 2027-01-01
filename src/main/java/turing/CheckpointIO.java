@@ -37,6 +37,11 @@ public final class CheckpointIO {
             writeString(out, definition.start());
             writeString(out, definition.accept());
             writeString(out, definition.reject());
+            if (definition.sigma() != null) {
+                out.writeInt(-1);
+                writeString(out, symbols(definition.sigma().stream().sorted().toList()));
+                writeString(out, symbols(definition.gamma().stream().sorted().toList()));
+            }
             var keys = new ArrayList<>(definition.rules().keySet());
             keys.sort(Comparator.comparing(Key::state).thenComparing(key -> symbols(key.read())));
             out.writeInt(keys.size());

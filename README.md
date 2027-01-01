@@ -2,7 +2,7 @@
 
 <p align="center"><a href="README.md"><img src="docs/lang-en-en.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-en.svg" alt="Português (Brasil)" width="160"></a></p>
 
-`Java 21` · `Web Lab + Swing` · `Theory of Computation` · `v0.5.0`
+`Java 21` · `Web Lab + Swing` · `Theory of Computation` · `v0.6.0`
 
 [![Java engine CI](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml)
 
@@ -16,7 +16,24 @@ A small computational model built around a question: how much machinery is actua
 
 Increment `111` to see the carry write at address −1. Increment `1011` to obtain `1100` in eight transitions. The viewport follows the head in either direction. The mathematical tape is unbounded, while Java uses signed long addresses and finite memory.
 
-Java computes a trace and the browser replays and reverses changes. The web view supports one tape, 256 input symbols and 5,000 transitions per run. The journal displays the latest 300 filtered events. Select a rule and step at a branch. BFS searches for a shortest accepting path from the original input within independent resource limits. CPU comparison is restricted to binary increment. A budget cannot prove nontermination.
+Java computes a trace and the browser replays and reverses changes. The web view supports up to eight tapes, 256 input symbols and 100,000 transitions per session. The + 5 000 button extends the budget without resetting the current configuration. Mechanical audio is synthesized per transition with adjustable volume. The journal displays the latest 300 filtered events. Select a rule and step at a branch. BFS searches for a shortest accepting path from the original input within independent resource limits. CPU comparison is restricted to binary increment. A budget cannot prove nontermination.
+
+## Formal definition and comparison
+
+Q is derived from the distinguished states and transition endpoints. The paired directives `sigma` and `gamma` declare the input and tape alphabets. The engine validates Σ ⊆ Γ, requires the blank in Γ but not Σ, and validates input, reads and writes. Alphabet metadata participates in checkpoint fingerprints.
+
+```text
+tapes 1
+sigma 01
+gamma 01_
+start q0
+accept accept
+reject reject
+q0 0 accept 1 S
+q0 1 accept 0 S
+```
+
+S keeps the head stationary. Transition tables may be partial and nondeterministic. Multi-tape transitions read and write vectors of symbols. Comparison reports EQUIVALENT, DIFFERENT or INCONCLUSIVE for the particular input. A bounded run provides no general proof of equivalence or termination. Transition and instruction counts are not speed measurements.
 
 ## Run it in seconds
 
@@ -124,7 +141,7 @@ The lookup is performed before any mutation. In `Machine.step(int choice)`, the 
 
 The distinction matters when extending the engine: all symbols used to select a multi-tape rule must come from the configuration before any tape changes. Otherwise the rule could depend on the order in which tapes are processed.
 
-The formal alphabet is implicit in this version. The parser checks tape arity but does not enforce a separately declared alphabet.
+The optional paired directives `sigma` and `gamma` declare the formal alphabets and enable input and transition validation. Legacy definitions without these directives remain supported.
 
 ## Memory is not an array
 

@@ -441,6 +441,8 @@
 
     @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
     .dot-pulse { animation: pulseDot 0.9s infinite; }
+    [hidden] { display: none !important; }
+    #volume { accent-color: var(--vermilion); }
   </style>
 </head>
 <body>
@@ -482,6 +484,7 @@
           <span id="audio-icon" style="color:#C8351B">●</span>
           <span data-i18n="audioLabel">Áudio</span>
         </button>
+        <input id="volume" type="range" min="0" max="100" value="42" aria-label="Volume" style="width:74px">
 
         <div class="relative" id="lang-switcher">
           <button type="button" id="btn-lang" class="key-btn !py-1.5 !px-2.5 !text-[10.5px]" aria-haspopup="true">
@@ -523,7 +526,7 @@
 
           <div class="flex flex-col gap-1">
             <label for="budget-input" class="font-mono-tab text-[9.5px] font-bold uppercase tracking-wider text-[#5E5A50]" data-i18n="budgetLabel">Limite</label>
-            <input id="budget-input" type="number" min="1" max="5000" value="100"
+            <input id="budget-input" type="number" min="1" max="100000" value="100"
               class="font-mono-tab w-20 bg-[#FCFBF7] border border-[#1A1916] px-2 py-1.5 text-xs font-bold text-right text-[#1A1916] focus:outline-none focus:border-[#C8351B]" />
           </div>
 
@@ -590,10 +593,11 @@
       </div>
 
       <div id="span" class="px-3 py-2 font-mono-tab text-xs overflow-x-auto whitespace-nowrap" hidden></div>
+      <div id="extra"></div>
       <!-- Playback Controls -->
       <div class="px-3 py-2.5 bg-[#F8F6F0] border-b border-[#CFCAC0] flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2">
-          <select id="branch" hidden aria-label="δ" class="font-mono-tab text-xs"></select><button type="button" id="btn-run" class="key-btn key-btn-primary">
+          <button id="extend" class="key-btn" hidden>+ 5 000</button><select id="branch" hidden aria-label="δ" class="font-mono-tab text-xs"></select><button type="button" id="btn-run" class="key-btn key-btn-primary">
             <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
             <span data-i18n="runBtn">Executar</span>
           </button>
@@ -750,7 +754,7 @@
         audioLabel: 'Áudio', gridLabel: 'Linhas',
         experimentLabel: 'Experimento', openTmBtn: 'Abrir .tm', exportTmBtn: 'Exportar .tm',
         inputLabel: 'Entrada', budgetLabel: 'Limite', resetBtn: 'Resetar / Carregar',
-        stateLabel: 'Estado', stepLabel: 'Passo', headLabel: 'Cabeça', undoLabel: 'Desfazer', occupiedLabel: 'Ocupadas',
+        stateLabel: 'Estado', stepLabel: 'Passo', headLabel: 'Cabeçote', undoLabel: 'Desfazer', occupiedLabel: 'Ocupadas',
         runBtn: 'Executar', pauseBtn: 'Pausar', stepBtn: 'Passo', undoBtn: 'Desfazer', speedLabel: 'Passos/s',
         shortcutsHint: 'Atalhos: Space Executar/Pausar · → Passo · ← Desfazer · R Resetar',
         tabRules: 'Regras', tabJournal: 'Diário', tabGraph: 'Grafo', tabBfs: 'Busca BFS', tabCpu: 'CPU vs MT', tabHistory: 'História & Guia',
@@ -1318,6 +1322,29 @@
       }
     ];
 
+    PROGRAMS.push({id:'copy',tapes:2,initialState:'q0',acceptStates:['accept'],rejectStates:['reject'],
+      defaultInput:'101',samples:[{v:'101',ok:true},{v:'0011',ok:true}],
+      rules:['0','1','_'].map(x=>({state:'q0',read:x+'_',write:x+x,next:x==='_'?'accept':'q0',move:x==='_'?'SS':'RR'}))});
+    for(const [i,code] of ['PT','EN','ES','DE','RU'].entries()){
+      I18N[code].programs.copy={
+        name:['Cópia em duas fitas','Two-tape copy','Copia en dos cintas','Zweibandkopie','Копия на двух лентах'][i],
+        desc:['A primeira fita mantém a entrada. A segunda recebe uma cópia, símbolo por símbolo.','Copy tape 1 to tape 2 without erasing the input.','Copia la cinta 1 en la segunda.','Band 1 wird auf Band 2 kopiert.','Копирование с первой ленты на вторую.'][i]};
+    }
+    for(const program of PROGRAMS) {
+      program.sigma=({unary_add:'1+',anbn:'ab',bb3:'1'})[program.id] || '01';
+      program.gamma=program.sigma+'_'+(program.id==='anbn'?'XY':'');
+    }
+    let others=[];
+    function readVector(){
+      return readTape(head)+others.map(x=>x.cells.get(x.head)??'_').join('');
+    }
+    function restore(h){
+      if(h.old[0]==='_') tape.delete(h.head); else tape.set(h.head,h.old[0]);
+      others.forEach((x,i)=>{
+        x.head=h.positions[i];
+        if(h.old[i+1]==='_')x.cells.delete(x.head);else x.cells.set(x.head,h.old[i+1]);
+      });
+    }
     let TAPE_MIN = -22;
     let TAPE_MAX = 22;
     const CELL_W = 68;
@@ -1325,8 +1352,8 @@
     let currentLang = localStorage.getItem('turing_lab_lang') || 'PT';
     if (!I18N[currentLang]) currentLang = 'PT';
 
-    let audioEnabled = true;
-    let audioCtx = null;
+    let audioEnabled = localStorage.getItem('machine-audio')!=='off';
+    let audioCtx = null, audioMaster = null;
     let gridMoving = true;
 
     let activeProgram = PROGRAMS[0];
@@ -1345,12 +1372,13 @@
     let journalFilter = 'all';
 
     function t() { return I18N[currentLang]; }
-    function moveLabel(m) { return t().moves[m] || m; }
+    function moveLabel(m) { return [...m].map(x=>t().moves[x]||x).join(' / '); }
     function stateGloss(s) {
       const g = Object.hasOwn(t().states,s) && t().states[s];
       return g ? `${s} · ${g}` : s;
     }
     function explainRule(progId, r) {
+      if(r.read.length>1) return [...r.read].map((v,i)=>'F'+(i+1)+' · '+formatSym(v)+' → '+formatSym(r.write[i])+' · '+moveLabel(r.move[i])).join(' | ');
       if(progId==='div3' && r.read!=='_') return '(2 × '+r.state.slice(-1)+' + '+r.read+') mod 3 = '+r.next.slice(-1)+' → '+r.next;
       const table = HUMAN_RULES[progId];
       if (table) {
@@ -1360,22 +1388,36 @@
       return t().customDesc(r.state, r.read, r.write, r.move, r.next);
     }
 
-    function playTone(freq = 640, dur = 0.024, type = 'triangle', vol = 0.045) {
-      if (!audioEnabled) return;
+    // Short noise impulses and damped resonances of the pawl, platen and return spring.
+    function machineSound(write=false, reverse=false, stationary=false) {
+      if(!audioEnabled || !window.AudioContext) return;
       try {
-        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = type;
-        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-        osc.frequency.exponentialRampToValueAtTime(Math.max(110, freq * 0.35), audioCtx.currentTime + dur);
-        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + dur);
-      } catch (e) {}
+        if (!audioCtx) {
+          audioCtx = new AudioContext();
+          audioMaster = audioCtx.createGain();
+          audioMaster.connect(audioCtx.destination);
+        }
+        audioMaster.gain.value = audioEnabled ? Number($('volume').value)/100 : 0;
+        if(audioCtx.state==='suspended') audioCtx.resume().catch(()=>{});
+        const rate=audioCtx.sampleRate;
+        const buffer=audioCtx.createBuffer(1,Math.ceil(rate*.082),rate);
+        const samples=buffer.getChannelData(0);
+        function strike(delay,hz,decay,level){
+          const omega=2*Math.PI*hz*(.96+Math.random()*.08);
+          let previous=0;
+          for(let i=Math.floor(delay*rate);i<samples.length;i++){
+            const t=i/rate-delay, noise=Math.random()*2-1;
+            samples[i]+=level*Math.exp(-t/decay)*(.45*(noise-previous)+.46*Math.sin(omega*t)+.22*Math.sin(2.37*omega*t));
+            previous=noise;
+          }
+        }
+        strike(0,reverse?640:1320,.004,.27);
+        if(write)strike(.007,253,.013,.32);
+        if(!stationary)strike(reverse?.028:.019,reverse?1410:490,.009,.21);
+        const source=audioCtx.createBufferSource(),gain=audioCtx.createGain();
+        gain.gain.value=1;
+        source.buffer=buffer;source.connect(gain);gain.connect(audioMaster);source.onended=()=>{source.disconnect();gain.disconnect()};source.start();
+      } catch { /* Silent playback remains available on browsers without audio. */ }
     }
 
     function showToast(msg, kind = 'normal') {
@@ -1389,21 +1431,21 @@
     }
 
     function readTape(pos) { return tape.has(pos) ? tape.get(pos) : '_'; }
-    function formatSym(s) { return s === '_' ? '·' : s; }
+    function formatSym(s) { return s.replaceAll('_', '·'); }
 
 
     const $ = id => document.getElementById(id);
     const lang = (...texts) => texts[['PT','EN','ES','DE','RU'].indexOf(currentLang)];
     let generation = 0, trace = [], pending = false, choicePath = [], original = '';
     function matches() {
-      return activeProgram.rules.filter(r => r.state === state && r.read === readTape(head));
+      return activeProgram.rules.filter(r => r.state === state && r.read === readVector());
     }
     function findNextRuleIdx() {
       if (status==='LIMIT' || activeProgram.acceptStates.includes(state) || activeProgram.rejectStates.includes(state)) return -1;
       return activeProgram.rules.indexOf(matches()[trace[stepCount]?.[0] ?? 0]);
     }
     function serializeProgramToTm(p) {
-      return ['start '+p.initialState,'accept '+p.acceptStates[0],'reject '+p.rejectStates[0],
+      return ['tapes '+(p.tapes||1),...(p.sigma?['sigma '+p.sigma,'gamma '+p.gamma]:[]),'start '+p.initialState,'accept '+p.acceptStates[0],'reject '+p.rejectStates[0],
         ...p.rules.map(r=>[r.state,r.read,r.next,r.write,r.move].join(' '))].join('\n');
     }
     function parseTmText(text) {
@@ -1411,7 +1453,7 @@
       for(let raw of text.split(/\r?\n/)){
         let line=raw.split('#')[0].trim();
         if(!line || line.startsWith('//') || /^name:/.test(line)) continue;
-        const directive=line.match(/^(tapes|start|accept|reject|blank):?\s+([\w.-]+)$/);
+        const directive=line.match(/^(tapes|start|accept|reject|blank|sigma|gamma):?\s+([^\s<>&"]+)$/);
         if(directive) {
           if(directive[1] in meta) throw Error(t().toastInvalid);
           meta[directive[1]]=directive[2]; continue;
@@ -1419,17 +1461,20 @@
         const parts=line.replace(/->|[|→,]/g,' ').trim().split(/\s+/);
         const [state,read,next,write,move]=parts;
         if(parts.length!==5 || ![state,next].every(x=>/^[\w.-]{1,40}$/.test(x)) ||
-           ![read,write].every(x=>x.length===1 && !/[<>&"']/.test(x)) || !/^[LRS]$/.test(move)) throw Error(t().toastInvalid);
+           ![read,write].every(x=>x.length<=8 && !/[<>&"']/.test(x)) || !/^[LRS]{1,8}$/.test(move)) throw Error(t().toastInvalid);
         rules.push({state,read,next,write,move});
       }
-      if(meta.tapes && meta.tapes!=='1') throw Error('Multitape → java -jar engine.jar gui');
+      const tapes=Number(meta.tapes??1);
+      if(!Number.isInteger(tapes)||tapes<1||tapes>8||rules.some(r=>[r.read,r.write,r.move].some(v=>v.length!==tapes))) throw Error(t().toastInvalid);
+      if(Boolean(meta.sigma)!==Boolean(meta.gamma))throw Error('Σ / Γ');
       const names=[meta.start||'q0',meta.accept||'accept',meta.reject||'reject'];
+      if(!names.every(x=>/^[\w.-]{1,40}$/.test(x)))throw Error(t().toastInvalid);
       if(new Set(names).size!==3 || !rules.length || rules.length>256 || (meta.blank && meta.blank!=='_')) throw Error(t().toastInvalid);
-      return {rules,initialState:names[0],acceptStates:[names[1]],rejectStates:[names[2]]};
+      return {rules,tapes,sigma:meta.sigma,gamma:meta.gamma,initialState:names[0],acceptStates:[names[1]],rejectStates:[names[2]]};
     }
     async function compute(action) {
       const response=await fetch(action,{method:'POST',headers:{'X-Lab':'1'},
-        body:[budget,original,choicePath.join(','),serializeProgramToTm(activeProgram)].join('\n')});
+        body:action==='ping'?'':[budget,original,choicePath.join(',').replace(/(,0)+$/,''),serializeProgramToTm(activeProgram)].join('\n')});
       if(!response.ok) throw Error(await response.text());
       return response.json();
     }
@@ -1438,9 +1483,9 @@
       const version=++generation;
       pending=true; trace=[]; renderAll();
       const alphabet={binary_inc:/^[01]+$/,binary_dec:/^[01]+$/,flip_bits:/^[01]*$/,unary_add:/^[1+]*$/,palindrome:/^[01]*$/,parity_even:/^[01]*$/,anbn:/^[ab]*$/,div3:/^[01]+$/,bb3:/^$/};
-      if(alphabet[activeProgram.id] && !alphabet[activeProgram.id].test(original)) {
+      if((activeProgram.sigma && [...original].some(x=>!activeProgram.sigma.includes(x))) || (alphabet[activeProgram.id] && !alphabet[activeProgram.id].test(original))) {
         $('status-text').textContent=lang('ENTRADA INVÁLIDA','INVALID INPUT','ENTRADA INVÁLIDA','UNGÜLTIGE EINGABE','ОШИБКА ВВОДА');
-        $('live-rule-human').textContent=t().programs[activeProgram.id].desc;
+        $('live-rule-human').textContent=t().programs[activeProgram.id]?.desc || 'Σ = '+activeProgram.sigma;
         return;
       }
       try {
@@ -1457,9 +1502,10 @@
         document.getElementById('tape-input').value = activeProgram.defaultInput;
       }
       const raw = original = $('tape-input').value.trim(); choicePath=[];
-      budget = Math.min(5000, Math.max(1, parseInt($('budget-input').value, 10) || 100));
+      budget = Math.min(100000, Math.max(1, parseInt($('budget-input').value, 10) || 100));
       document.getElementById('budget-input').value = budget;
 
+      others=Array.from({length:(activeProgram.tapes||1)-1},()=>({cells:new Map(),head:0}));
       tape = new Map();
       for (let i = 0; i < raw.length; i++) if(raw[i]!=='_') tape.set(i, raw[i]);
 
@@ -1476,7 +1522,7 @@
       $('bfs-output').textContent=t().bfsPrompt;
       $('cpu-output').textContent=t().cpuPrompt;
       renderCommandStrip(); prepare();
-      playTone(430, 0.03);
+
     }
 
     function stepMachine() {
@@ -1489,18 +1535,22 @@
         renderAll(); return false;
       }
       const idx = findNextRuleIdx();
-      const sym = readTape(head);
+      const sym = readVector();
       if (idx === -1 || !trace[stepCount]) {
         status = 'NO_RULE'; stopRun();
         journal.push({ stop: true, step: stepCount, kind: 'warn', msg: `${t().statusNoRule}: (${state}, ${formatSym(sym)})` });
         renderAll(); return false;
       }
 
-      history.push({ old: sym, head, headTravel, state, stepCount, lastRuleIdx, journalLen: journal.length });
+      history.push({ old: sym, positions:others.map(x=>x.head), head, headTravel, state, stepCount, lastRuleIdx, journalLen: journal.length });
 
       const r = activeProgram.rules[idx];
       lastRuleIdx = idx;
-      if (r.write === '_') tape.delete(head); else tape.set(head, r.write);
+      if (r.write[0] === '_') tape.delete(head); else tape.set(head, r.write[0]);
+      others.forEach((x,i)=>{
+        if(r.write[i+1]==='_') x.cells.delete(x.head); else x.cells.set(x.head,r.write[i+1]);
+        x.head=trace[stepCount][i+2];
+      });
       flashCell = head;
       stepCount++;
 
@@ -1513,16 +1563,16 @@
       });
       head = nextHead;
       state = r.next;
-      playTone(r.write !== r.read ? 780 : 580, 0.02);
+      machineSound(r.write!==r.read,false,/^S+$/.test(r.move));
 
       if (activeProgram.acceptStates.includes(state)) {
         status = 'ACCEPTED'; stopRun();
         journal.push({ stop: true, step: stepCount, kind: 'ok', msg: t().statusAccepted });
-        playTone(880, 0.09, 'sine', 0.05);
+
       } else if (activeProgram.rejectStates.includes(state)) {
         status = 'REJECTED'; stopRun();
         journal.push({ stop: true, step: stepCount, kind: 'err', msg: t().statusRejected });
-        playTone(220, 0.11, 'sawtooth', 0.03);
+
       }
 
       if(stepCount===budget && !['ACCEPTED','REJECTED'].includes(status)) {
@@ -1536,12 +1586,12 @@
       if (!history.length) return;
       stopRun();
       const s = history.pop();
-      if(s.old==='_') tape.delete(s.head); else tape.set(s.head,s.old);
+      restore(s);
       head = s.head; headTravel = s.headTravel; state = s.state;
       stepCount = s.stepCount; lastRuleIdx = s.lastRuleIdx;
       journal = journal.slice(0, s.journalLen);
       status = 'READY';
-      playTone(340, 0.02);
+      machineSound(false,true);
       renderAll();
     }
 
@@ -1550,14 +1600,14 @@
       stopRun();
       const s = history[idx];
       for(let i=history.length-1;i>=idx;i--) {
-        const h=history[i]; if(h.old==='_') tape.delete(h.head); else tape.set(h.head,h.old);
+        restore(history[i]);
       }
       head = s.head; headTravel = s.headTravel; state = s.state;
       stepCount = s.stepCount; lastRuleIdx = s.lastRuleIdx;
       journal = journal.slice(0, s.journalLen);
       history = history.slice(0, idx);
       status = 'READY';
-      playTone(360, 0.025);
+      machineSound(false,true);
       renderAll();
     }
 
@@ -1608,7 +1658,8 @@
         `;
         cell.addEventListener('click', () => {
           if (status==='RUNNING' || stepCount || i<0 || i>original.length || i>=256 || activeProgram.id==='bb3') return;
-          const cycle=[...new Set([...activeProgram.rules.map(r=>r.read).filter(x=>!['_','X','Y'].includes(x)),...(i>=original.length-1?['_']:[])])];
+          const cycle=[...new Set([...(activeProgram.sigma || activeProgram.rules.map(r=>r.read[0]).filter(x=>!['_','X','Y'].includes(x))),...(i>=original.length-1?['_']:[])])];
+          if (!cycle.length) return;
           const next=cycle[(cycle.indexOf(readTape(i))+1)%cycle.length];
           const source=original.padEnd(i+1,'_');
           $('tape-input').value=(source.slice(0,i)+next+source.slice(i+1)).replace(/_+$/,'');
@@ -1625,6 +1676,29 @@
         $('tape-strip').style.transform='translateX(-1530px)';
         void $('tape-strip').offsetWidth; $('tape-strip').style.transition='';
       }
+      const panel=$('extra');
+      panel.replaceChildren();
+      others.forEach((x,i)=>{
+        const row=$('tape-stage').cloneNode(true);
+        row.removeAttribute('id');
+        const track=row.querySelector('.tape-strip'); track.removeAttribute('id');
+        track.style.transform='translateX(-1530px)';
+        track.querySelectorAll('.tape-cell').forEach((cell,n)=>{
+          const index=x.head+n-22;
+          cell.dataset.idx=index;cell.children[1].textContent=index;
+          const el=cell.querySelector('.cell-sym');
+          el.textContent=formatSym(x.cells.get(index)??'_');
+          el.style.color=index===x.head?'#C8351B':'#1A1916';
+          cell.classList.remove('cell-flash');cell.style.cursor='default';
+        });
+        const tag=document.createElement('div');tag.className='font-mono-tab px-3 py-2 text-xs overflow-x-auto whitespace-nowrap';
+        tag.textContent='F'+(i+2)+' · '+t().headLabel+' '+x.head+' · '+t().occupiedLabel+' '+x.cells.size;
+        if(x.cells.size && x.cells.size<=2048) {
+          const lo=Math.min(...x.cells.keys()),hi=Math.max(...x.cells.keys());
+          if(hi-lo<=2048)tag.textContent+=' · '+Array.from({length:hi-lo+1},(_,j)=>formatSym(x.cells.get(lo+j)??'_')).join('');
+        }
+        panel.append(tag,row);
+      });
       const strip = document.getElementById('tape-strip');
       strip.querySelectorAll('.tape-cell').forEach(c => {
         const i = parseInt(c.dataset.idx, 10);
@@ -1649,9 +1723,10 @@
 
       const span=$('span');
       span.hidden = !tape.size || (status==='RUNNING' && tape.size<16);
-      if(!span.hidden){
+      if(!span.hidden && tape.size>2048) span.textContent='… '+tape.size+' '+t().occupiedLabel+' …';
+      else if(!span.hidden){
         const lo=Math.min(...tape.keys()), hi=Math.max(...tape.keys());
-        span.textContent='… ·  ['+lo+' … '+hi+']  '+Array.from({length:hi-lo+1},(_,i)=>formatSym(readTape(lo+i))).join('')+'  · …';
+        span.textContent=(others.length?'F1 · ':'')+'… ·  ['+lo+' … '+hi+']  '+(hi-lo>2048?'…':Array.from({length:hi-lo+1},(_,i)=>formatSym(readTape(lo+i))).join(''))+'  · …';
       }
       const stamp = document.getElementById('status-stamp');
       const dot = document.getElementById('status-dot');
@@ -1676,6 +1751,7 @@
       document.getElementById('btn-step').disabled = status === 'RUNNING' || done;
       document.getElementById('btn-undo').disabled = history.length === 0 || status === 'RUNNING';
 
+      $('extend').hidden=status!=='LIMIT'||budget>=100000;
       $('btn-run-bfs').disabled=pending;
       $('btn-run-cpu').disabled=pending || activeProgram.id!=='binary_inc';
       if(pending) { $('branch').disabled=true; $('btn-run').disabled=true; $('btn-step').disabled=true; }
@@ -1725,7 +1801,9 @@
 
       const meta = tr.programs[activeProgram.id];
       document.getElementById('cmd-desc-title').textContent = meta ? `${meta.name}:` : '';
-      document.getElementById('cmd-desc-text').textContent = meta ? meta.desc : '';
+      document.getElementById('cmd-desc-text').textContent = (meta ? meta.desc : '') +
+        (activeProgram.sigma ? '   Σ = {'+[...activeProgram.sigma].join(', ')+'} · Γ = {'+[...activeProgram.gamma].map(formatSym).join(', ')+'}' :
+        '   Σ / Γ · '+lang('modo legado','legacy mode','modo legado','Kompatibilitätsmodus','режим совместимости'));
 
       const sampleBar = document.getElementById('sample-chips-bar');
       sampleBar.innerHTML = '';
@@ -1774,18 +1852,19 @@
     function renderJournal() {
       const list = document.getElementById('journal-list');
       document.getElementById('journal-count-badge').textContent = t().stepCount(stepCount);
-      const items = journal.filter(e => {
-        if (e.stop || journalFilter === 'all') return true;
-        if (journalFilter === 'writes') return e.read !== e.write;
-        if (journalFilter === 'transitions') return e.from !== e.to;
-        return true;
-      });
+      const items=[];
+      for(let i=journal.length-1;i>=0 && items.length<300;i--){
+        const e=journal[i];
+        if(e.stop||journalFilter==='all'||(journalFilter==='writes'&&e.read!==e.write)||
+          (journalFilter==='transitions'&&e.from!==e.to))items.push(e);
+      }
+      items.reverse();
       if (!items.length) {
         list.innerHTML = `<div class="p-6 text-center text-[#5E5A50]">${t().journalEmpty}</div>`;
         return;
       }
       list.innerHTML = '';
-      items.slice(-300).forEach(entry => {
+      items.forEach(entry => {
         const row = document.createElement('div');
         if (entry.stop) {
           const c = entry.kind === 'ok' ? 'text-[#1D6A40] bg-[rgba(29,106,64,0.1)]' : entry.kind === 'err' ? 'text-[#9B2226] bg-[rgba(155,34,38,0.1)]' : 'text-[#9A6510] bg-[rgba(154,101,16,0.1)]';
@@ -1815,6 +1894,13 @@
       const set = new Set([activeProgram.initialState]);
       activeProgram.rules.forEach(r => { set.add(r.state); set.add(r.next); });
       const states = Array.from(set);
+      if(states.length>30){
+        svg.replaceChildren();
+        const note=document.createElementNS('http://www.w3.org/2000/svg','text');
+        note.setAttribute('x','20');note.setAttribute('y','35');note.setAttribute('font-size','15');
+        note.textContent=lang('Grafo extenso: consulte a tabela de regras.','Large graph: inspect the transition table.','Grafo extenso: consulte las reglas.','Großer Graph: siehe Regeltabelle.','Большой граф: см. таблицу правил.');
+        svg.append(note);return;
+      }
       const cx = 410, cy = 145;
       const rx = Math.min(310, 90 + states.length * 36);
       const ry = Math.min(78, 55 + states.length * 7);
@@ -1869,7 +1955,7 @@
       const v=generation;
       try {
         const r=await compute('cpu'); if(v!==generation)return;
-        $('cpu-output').innerHTML='<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div class="border p-3"><strong>CPU · LOAD / ADD / STORE / HALT</strong><br>'+r.cpu+' · '+r.instructions+' → '+r.b+'₁₀</div><div class="border p-3"><strong>'+t().cpuLabelTm+'</strong><br>'+r.tm+' · '+t().stepCount(r.steps)+' → '+r.a+'₂</div></div><p class="mt-4">'+(r.equal?'✓ '+r.a+'₂ = '+r.b+'₁₀':r.tm+' / '+r.cpu)+'</p><p>'+t().cpuPrompt+'</p>';
+        $('cpu-output').innerHTML='<div class="grid grid-cols-1 md:grid-cols-2 gap-4"><div class="border p-3"><strong>CPU · LOAD / ADD / STORE / HALT</strong><br>'+r.cpu+' · '+r.instructions+' → '+r.b+'₁₀</div><div class="border p-3"><strong>'+t().cpuLabelTm+'</strong><br>'+r.tm+' · '+t().stepCount(r.steps)+' → '+r.a+'₂</div></div><p class="mt-4">'+(r.verdict==='INCONCLUSIVE'?lang('Inconclusivo · execução incompleta','Inconclusive','Inconcluso','Unentschieden','Нет вывода'):r.verdict==='EQUIVALENT'?'✓ '+r.a+'₂ = '+r.b+'₁₀':r.verdict)+'</p><p>'+t().cpuPrompt+'</p>';
       }catch(e){$('cpu-output').textContent=e.message}
     }
     function renderHistory() {
@@ -1952,9 +2038,12 @@
       });
     }
 
+    $('extend').onclick=()=>{
+      budget=Math.min(100000,budget+5000);$('budget-input').value=budget;
+      status='PAUSED';if(journal.at(-1)?.stop)journal.pop();prepare();
+    };
     $('branch').onchange=()=>{ stopRun(); choicePath=trace.slice(0,stepCount).map(x=>x[0]); choicePath.push(+$('branch').value); prepare(); };
     $('tape-input').oninput=()=>resetMachine(false);
-    $('budget-input').onchange=()=>resetMachine(false);
     $('budget-input').oninput=()=>{if($('budget-input').value)resetMachine(false)};
     function renderAll() {
       renderTape();
@@ -2044,6 +2133,10 @@
 
     document.getElementById('btn-audio-toggle').addEventListener('click', () => {
       audioEnabled = !audioEnabled;
+      localStorage.setItem('machine-audio',audioEnabled?'on':'off');
+      if(audioMaster)audioMaster.gain.value=audioEnabled?Number($('volume').value)/100:0;
+      if(audioEnabled)machineSound(true);
+      $('btn-audio-toggle').setAttribute('aria-pressed',String(audioEnabled));
       document.getElementById('audio-icon').textContent = audioEnabled ? '●' : '○';
       document.getElementById('audio-icon').style.color = audioEnabled ? '#C8351B' : '#8D877B';
     });
@@ -2104,6 +2197,11 @@
     });
 
     window.addEventListener('load', () => {
+      $('volume').value=localStorage.getItem('machine-volume')??42;
+      $('volume').oninput=()=>{localStorage.setItem('machine-volume',$('volume').value);if(audioMaster)audioMaster.gain.value=audioEnabled?Number($('volume').value)/100:0};
+      $('volume').onchange=()=>machineSound(true);
+      $('audio-icon').textContent=audioEnabled?'●':'○';
+      $('btn-audio-toggle').setAttribute('aria-pressed',String(audioEnabled));
       buildLangMenu();
       buildTapeDOM();
       applyLanguage(currentLang);

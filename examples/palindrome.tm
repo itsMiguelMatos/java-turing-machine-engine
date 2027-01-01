@@ -1,3 +1,5 @@
+sigma 01
+gamma 01_
 # Accept binary palindromes, including the empty string.
 # Erase matching outer symbols and repeat.
 q0 _ accept _ S

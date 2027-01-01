@@ -38,8 +38,41 @@ public final class Engine {
     }
 
     public record Definition(int tapes, String start, String accept, String reject,
-                             Map<Key, List<Rule>> rules) {
+                             Map<Key, List<Rule>> rules, Set<Character> sigma, Set<Character> gamma) {
+        public Definition(int tapes, String start, String accept, String reject, Map<Key, List<Rule>> rules) {
+            this(tapes, start, accept, reject, rules, null, null);
+        }
+
+        /** Q is the union of the distinguished states and all rule endpoints. */
+        public Set<String> states() {
+            var states = new TreeSet<>(List.of(start, accept, reject));
+            rules.forEach((key, alternatives) -> {
+                states.add(key.state());
+                alternatives.forEach(rule -> states.add(rule.next()));
+            });
+            return Collections.unmodifiableSet(states);
+        }
+
+        public void validateInput(String input) {
+            if (sigma != null) for (int i = 0; i < input.length(); i++) {
+                if (!sigma.contains(input.charAt(i)))
+                    throw new IllegalArgumentException("Input outside Σ at index " + i);
+            }
+        }
+
         public Definition {
+            if ((sigma == null) != (gamma == null)) throw new IllegalArgumentException("Declare both sigma and gamma");
+            if (sigma != null) {
+                sigma = Set.copyOf(sigma);
+                gamma = Set.copyOf(gamma);
+                if (sigma.contains(BLANK) || !gamma.contains(BLANK) || !gamma.containsAll(sigma))
+                    throw new IllegalArgumentException("Require Σ ⊆ Γ, _ in Γ and _ outside Σ");
+                for (var entry : rules.entrySet()) {
+                    if (!gamma.containsAll(entry.getKey().read())) throw new IllegalArgumentException("Read outside Γ");
+                    for (var rule : entry.getValue())
+                        if (!gamma.containsAll(rule.write())) throw new IllegalArgumentException("Write outside Γ");
+                }
+            }
             if (tapes < 1) throw new IllegalArgumentException("At least one tape is required");
             requireState(start);
             requireState(accept);
@@ -167,7 +200,7 @@ public final class Engine {
             this.program = Objects.requireNonNull(program);
             def = program.definition();
             readBuffer = new char[def.tapes()];
-            Objects.requireNonNull(input);
+            def.validateInput(Objects.requireNonNull(input));
             if (historyCapacity < 0) throw new IllegalArgumentException("Negative history capacity");
             this.historyCapacity = historyCapacity;
             state = def.start();
@@ -355,6 +388,8 @@ public final class Engine {
             tapes = List.copyOf(tapes);
             if (steps < 0 || tapes.size() != definition.tapes() || status == Status.LIMIT)
                 throw new IllegalArgumentException("Invalid checkpoint");
+            if (definition.gamma() != null) for (var tape : tapes)
+                if (!definition.gamma().containsAll(tape.cells().values())) throw new IllegalArgumentException("Checkpoint outside Γ");
             var expected = definition.statusOf(state);
             if (status != expected && !(status == Status.UNDEFINED && expected == Status.RUNNING))
                 throw new IllegalArgumentException("State/status mismatch");

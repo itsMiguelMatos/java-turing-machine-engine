@@ -6,11 +6,12 @@ import static turing.Engine.*;
 /** Parser for the existing five-column .tm format. Directives may appear anywhere. */
 public final class ProgramParser {
     private ProgramParser() {}
-    private static final Set<String> DIRECTIVES = Set.of("tapes", "start", "accept", "reject");
+    private static final Set<String> DIRECTIVES = Set.of("tapes", "start", "accept", "reject", "sigma", "gamma");
     private record SourceLine(int number, String[] fields) {}
 
     public static Definition parse(List<String> lines) {
         int tapes = 1;
+        Set<Character> sigma = null, gamma = null;
         String start = "q0", accept = "accept", reject = "reject";
         var seen = new HashMap<String, Integer>();
         var source = new ArrayList<SourceLine>();
@@ -35,6 +36,8 @@ public final class ProgramParser {
                     catch (NumberFormatException e) { throw error(number, "Tape count must be an integer"); }
                     if (tapes < 1) throw error(number, "Tape count must be positive");
                 }
+                case "sigma" -> sigma = Set.copyOf(chars(p[1]));
+                case "gamma" -> gamma = Set.copyOf(chars(p[1]));
                 case "start" -> start = p[1];
                 case "accept" -> accept = p[1];
                 case "reject" -> reject = p[1];
@@ -68,7 +71,7 @@ public final class ProgramParser {
             rules.computeIfAbsent(key, ignored -> new ArrayList<>())
                     .add(new Rule(p[2], chars(p[3]), movements));
         }
-        return new Definition(tapes, start, accept, reject, rules);
+        return new Definition(tapes, start, accept, reject, rules, sigma, gamma);
     }
 
     private static List<Character> chars(String text) {

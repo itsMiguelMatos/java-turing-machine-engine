@@ -45,7 +45,9 @@ public final class Main {
                 var report = ProgramAnalysis.analyze(definition);
                 out.printf("tapes=%d states=%d keys=%d rules=%d branchingKeys=%d%n",
                         definition.tapes(), report.states(), report.transitionKeys(), report.rules(), report.branchingKeys());
-                out.println("alphabet=" + report.alphabet());
+                out.println("symbolsUsed=" + report.alphabet());
+                out.println(definition.sigma() == null ? "alphabet=legacy" :
+                        "sigma=" + definition.sigma() + " gamma=" + definition.gamma());
                 out.println("acceptStructurallyReachable=" + report.acceptStructurallyReachable());
                 out.println("unreachableStates=" + report.unreachableStates());
                 out.println("statesWithoutRules=" + report.statesWithoutRules());
@@ -89,7 +91,8 @@ public final class Main {
                         report.turingStatus(), report.turingSteps(), report.turingOutput());
                 out.printf("Stored-program status=%s instructions=%d output=%d%n",
                         report.storedStatus(), report.instructions(), report.storedOutput());
-                out.printf("expected=%d equivalent=%s%n", report.expected(), report.equivalent());
+                out.printf("expected=%d verdict=%s%n", report.expected(), report.verdict());
+                if (report.verdict() == ModelComparison.Verdict.INCONCLUSIVE) return 3;
                 return report.equivalent() ? 0 : 1;
             }
             if (args[0].equals("vm")) {

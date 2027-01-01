@@ -160,7 +160,7 @@ final class DesktopLab {
                     var r = ModelComparison.increment(target.definition, target.input, target.budget);
                     return "Turing: " + r.turingStatus() + ", " + r.turingSteps() + " transitions, output " + r.turingOutput()
                             + "\nStored-program CPU: " + r.storedStatus() + ", " + r.instructions() + " instructions, output " + r.storedOutput()
-                            + "\nExpected numeric value: " + r.expected() + " | Equivalent: " + r.equivalent()
+                            + "\nExpected numeric value: " + r.expected() + " | Verdict: " + r.verdict()
                             + "\nCounts are model-specific, not a speed benchmark.";
                 }
                 var r = target.search();

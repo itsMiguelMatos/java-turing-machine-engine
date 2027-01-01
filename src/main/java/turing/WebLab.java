@@ -29,8 +29,8 @@ final class WebLab {
                         && origin.equals(x.getRequestHeaders().getFirst("Origin"))
                         && "1".equals(x.getRequestHeaders().getFirst("X-Lab"))) {
                     try {
-                        byte[] data = x.getRequestBody().readNBytes(65537);
-                        if (data.length > 65536) throw new IllegalArgumentException("64 KiB");
+                        byte[] data = x.getRequestBody().readNBytes(1048577);
+                        if (data.length > 1048576) throw new IllegalArgumentException("1 MiB");
                         String result = name.equals("ping") ? "{}" : compute(name, new String(data, UTF_8));
                         send(x, 200, "application/json", result.getBytes(UTF_8));
                     } catch (RuntimeException ex) {
@@ -84,13 +84,13 @@ final class WebLab {
         if (fields.length != 4) throw new IllegalArgumentException("Invalid request");
         int limit = Integer.parseInt(fields[0]);
         String input = fields[1];
-        if (limit < 1 || limit > 5000 || input.length() > 256) throw new IllegalArgumentException("Input / limit");
+        if (limit < 1 || limit > 100000 || input.length() > 256) throw new IllegalArgumentException("Input / limit");
         var lines = fields[3].lines().toList();
-        if (lines.size() > 260) throw new IllegalArgumentException("256 rules");
+        if (lines.size() > 262) throw new IllegalArgumentException("256 rules");
         var def = ProgramParser.parse(lines);
-        if (def.tapes() != 1) throw new IllegalArgumentException("Single tape only");
+        if (def.tapes() > 8) throw new IllegalArgumentException("Maximum 8 tapes");
         if (action.equals("search")) {
-            var r = Engine.search(def,input,new SearchOptions(limit, 6000, 20000));
+            var r = Engine.search(def,input,new SearchOptions(Math.min(limit,6000), 6000, 20000));
             return """
                 {"status":"%s","reason":"%s","expanded":%d,"discovered":%d,"peak":%d,"path":%s}
                 """.formatted(r.status(),r.reason(),r.expanded(),r.discovered(),r.peakFrontier(),r.path());
@@ -99,9 +99,9 @@ final class WebLab {
             var r = ModelComparison.increment(def,input,limit);
             if (!r.turingOutput().matches("[01]*")) throw new IllegalArgumentException("Binary increment only");
             return """
-                {"steps":%d,"instructions":%d,"tm":"%s","cpu":"%s","a":"%s","b":"%d","equal":%b}
+                {"steps":%d,"instructions":%d,"tm":"%s","cpu":"%s","a":"%s","b":"%d","verdict":"%s"}
                 """.formatted(r.turingSteps(),r.instructions(),r.turingStatus(),r.storedStatus(),
-                    r.turingOutput(),r.storedOutput(),r.equivalent());
+                    r.turingOutput(),r.storedOutput(),r.verdict());
         }
         var machine = new Machine(def,input,0);
         String[] choices = fields[2].split(",");
@@ -110,7 +110,7 @@ final class WebLab {
             int i = (int) machine.steps();
             int choice = i < choices.length && !choices[i].isEmpty() ? Integer.parseInt(choices[i]) : 0;
             machine.step(choice);
-            machine.lastTransition().ifPresent(t -> trace.add("[" + t.choice() + "," + t.headsAfter().getFirst() + "]"));
+            machine.lastTransition().ifPresent(t -> trace.add("[" + t.choice() + "," + String.join(",", t.headsAfter().stream().map(String::valueOf).toList()) + "]"));
         }
         return "{\"trace\":" + trace + ",\"status\":\"" +
                 (machine.status() == Status.RUNNING ? Status.LIMIT : machine.status()) + "\"}";

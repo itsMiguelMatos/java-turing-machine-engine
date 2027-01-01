@@ -9,9 +9,13 @@ import static turing.StoredProgramMachine.Instruction;
 public final class ModelComparison {
     private ModelComparison() {}
 
+    public enum Verdict { EQUIVALENT, DIFFERENT, INCONCLUSIVE }
+
     public record Report(Status turingStatus, long turingSteps, String turingOutput,
                          StoredProgramMachine.Status storedStatus, long instructions,
-                         long storedOutput, long expected, boolean equivalent) {}
+                         long storedOutput, long expected, Verdict verdict) {
+        public boolean equivalent() { return verdict == Verdict.EQUIVALENT; }
+    }
 
     public static Report increment(Definition definition, String input, long budget) {
         Objects.requireNonNull(definition);
@@ -43,6 +47,9 @@ public final class ModelComparison {
             catch (NumberFormatException e) { same = false; }
         }
         return new Report(turingStatus, turing.steps(), tape, stored.status(), stored.totalExecuted(),
-                cpu.word(4), expected, same);
+                cpu.word(4), expected,
+                turingStatus == Status.LIMIT || turingStatus == Status.UNDEFINED
+                    || stored.status() != StoredProgramMachine.Status.HALTED ? Verdict.INCONCLUSIVE
+                    : same ? Verdict.EQUIVALENT : Verdict.DIFFERENT);
     }
 }

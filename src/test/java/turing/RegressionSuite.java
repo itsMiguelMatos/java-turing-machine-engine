@@ -43,6 +43,30 @@ public final class RegressionSuite {
         storedProgramModel();
         labSession();
         bidirectionalLab();
+        formalAlphabets();
+    }
+
+    private static void formalAlphabets() throws IOException {
+        var def = example("increment");
+        eq(Set.of('0','1'), def.sigma());
+        eq(Set.of('0','1','_'), def.gamma());
+        eq(Set.of("q0","carry","accept","reject"), def.states());
+        error(IllegalArgumentException.class, "Input outside", () -> new Machine(def, "1_0", 0));
+        error(IllegalArgumentException.class, "Input outside", () ->
+                Engine.search(def, "a", new SearchOptions(10,10,20)));
+        error(IllegalArgumentException.class, "Declare both", () -> program("sigma 01","q0 0 accept 0 S"));
+        error(IllegalArgumentException.class, "Require Σ", () -> program("sigma 01","gamma 0_","q0 0 accept 0 S"));
+        error(IllegalArgumentException.class, "Read outside", () -> program("sigma 01","gamma 01_","q0 X accept 0 S"));
+        error(IllegalArgumentException.class, "Write outside", () -> program("sigma 01","gamma 01_","q0 0 accept X S"));
+        error(IllegalArgumentException.class, "Require Σ", () -> program("sigma 0_","gamma 01_","q0 0 accept 0 S"));
+        eq(ModelComparison.Verdict.INCONCLUSIVE, ModelComparison.increment(def, "1011", 4).verdict());
+        eq(ModelComparison.Verdict.EQUIVALENT, ModelComparison.increment(def, "1011", 8).verdict());
+        var wrong = program("q0 1 accept 1 S");
+        eq(ModelComparison.Verdict.DIFFERENT, ModelComparison.increment(wrong,"1",20).verdict());
+        String copy = WebLab.compute("trace", "10\n101\n\n" + Files.readString(Path.of("examples/copy.tm")));
+        eq("{\"trace\":[[0,1,1],[0,2,2],[0,3,3],[0,3,3]],\"status\":\"ACCEPTED\"}", copy);
+        check(WebLab.compute("cpu", "4\n1011\n\n"+Files.readString(Path.of("examples/increment.tm"))).contains("INCONCLUSIVE"), "incomplete comparison");
+        check(WebLab.compute("trace", "100000\n\n\nq0 _ q0 1 R").contains("[0,100000]"), "extended web budget");
     }
 
     private static void bidirectionalLab() {

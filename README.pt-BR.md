@@ -2,7 +2,7 @@
 
 <p align="center"><a href="README.md"><img src="docs/lang-en-pt.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-pt.svg" alt="Português (Brasil)" width="160"></a></p>
 
-`Java 21` · `Web Lab + Swing` · `Teoria da Computação` · `v0.5.0`
+`Java 21` · `Web Lab + Swing` · `Teoria da Computação` · `v0.6.0`
 
 [![Java engine CI](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml)
 
@@ -14,9 +14,26 @@ O projeto implementa um interpretador de máquinas de Turing. Em vez de escrever
 
 A fita é bilateral. A janela acompanha o cabeçote e a linha abaixo mostra o trecho entre as células não brancas extremas. Experimente incrementar `111`. Ao propagar o vai-um, a máquina escreve na posição −1 e termina com `1000`. Com entrada `1011`, o resultado é `1100` em oito transições.
 
-O Java calcula a trajetória e o navegador reproduz as transições e desfaz alterações. A versão web aceita uma fita, até 256 símbolos de entrada e 5.000 transições por execução. O diário exibe os últimos 300 eventos filtrados. Nas bifurcações, escolha uma regra e avance manualmente. A BFS procura o menor caminho de aceitação a partir da entrada inicial, com limites de exploração independentes. A comparação usa apenas o incremento binário em faixa compatível com a CPU didática.
+O Java calcula a trajetória e o navegador reproduz as transições e desfaz alterações. O laboratório web aceita até oito fitas, 256 símbolos de entrada e 100.000 transições por sessão. Ao atingir o orçamento, o botão + 5 000 estende o limite sem apagar a execução. A fita continua bilateral. O áudio mecânico é sintetizado na hora, sincronizado às transições e tem volume ajustável. O diário exibe os últimos 300 eventos filtrados. Nas bifurcações, escolha uma regra e avance manualmente. A BFS procura o menor caminho de aceitação a partir da entrada inicial, com limites de exploração independentes. A comparação usa apenas o incremento binário em faixa compatível com a CPU didática.
 
 O modelo usa fita ilimitada nos dois sentidos. A implementação usa endereços `long` e memória finita. Atingir o orçamento não implica rejeição nem prova que a execução jamais termina. Trata-se de um interpretador de tabelas, sem reivindicar a construção de uma máquina universal codificada na própria fita.
+
+## Definição formal e comparação
+
+Q é obtido dos estados inicial, terminais e extremos das transições. `sigma` declara Σ, `gamma` declara Γ. O branco `_` deve pertencer a Γ e não pode pertencer a Σ. O motor exige Σ contido em Γ, valida leitura, escrita e entrada, e preserva o alfabeto na identificação de checkpoints. Exemplo:
+
+```text
+tapes 1
+sigma 01
+gamma 01_
+start q0
+accept accept
+reject reject
+q0 0 accept 1 S
+q0 1 accept 0 S
+```
+
+S mantém o cabeçote imóvel. As regras podem ser parciais e, se houver alternativas para uma leitura, não determinísticas. O modelo de múltiplas fitas lê e escreve um vetor por transição. Busca limitada não decide o problema da parada. Os resultados do comparador são EQUIVALENT, DIFFERENT ou INCONCLUSIVE. A equivalência refere-se ao resultado da entrada testada, não à equivalência geral de programas. As contagens de instruções e transições não são medidas de velocidade.
 
 ## Execute em segundos
 
@@ -300,7 +317,7 @@ Veja a [documentação técnica](docs/ENGINE.md) (em inglês) para detalhes de a
 
 ## Limitações da versão atual
 
-O motor interpreta tabelas configuráveis, mas ainda não implementa uma máquina universal formalmente codificada em sua própria fita. O alfabeto é implícito; o parser valida a quantidade de símbolos por fita, não um alfabeto declarado separadamente.
+O motor interpreta tabelas configuráveis, mas ainda não implementa uma máquina universal formalmente codificada em sua própria fita. Os arquivos com as diretivas `sigma` e `gamma` têm alfabetos validados pelo motor. Arquivos antigos sem essas diretivas seguem em modo legado.
 
 Não há API REST. O debugger gráfico e o comando trace utilizam o mesmo motor; o laboratório gráfico tem limites voltados a demonstração e ensino. O benchmark local mede cargas específicas, sem afirmar ganhos universais de desempenho.
 
