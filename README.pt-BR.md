@@ -2,11 +2,40 @@
 
 <p align="center"><a href="README.md"><img src="docs/lang-en-pt.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-pt.svg" alt="Português (Brasil)" width="160"></a></p>
 
-`Java 21` · `Maven` · `Teoria da Computação` · `v0.3.0`
+`Java 21` · `Swing` · `Teoria da Computação` · `v0.4.0`
 
 [![Java engine CI](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml)
 
 O projeto implementa um interpretador de máquinas de Turing. Em vez de escrever um método Java para cada algoritmo, definimos as regras da máquina em um arquivo de texto. O motor permanece o mesmo, independentemente do problema que a máquina deve resolver.
+
+## Execute em segundos
+
+[**Baixar a versão mais recente**](https://github.com/itsMiguelMatos/java-turing-machine-engine/releases) · [Código-fonte ZIP](https://github.com/itsMiguelMatos/java-turing-machine-engine/archive/refs/heads/main.zip)
+
+| Distribuição | Como abrir | Requisitos |
+| --- | --- | --- |
+| Windows x64 portátil | Extraia o ZIP e clique duas vezes em `INICIAR.bat` | Windows x64; Java incluído |
+| Pacote Java 21 | Extraia o ZIP e clique em `INICIAR.bat` | Java 21 |
+| Código-fonte | Extraia e clique em `INICIAR.bat`, que compila se necessário | JDK 21; Maven opcional |
+
+No Linux/macOS, abra o terminal na pasta extraída do pacote Java e execute `java -jar engine.jar gui`. Use `menu` no lugar de `gui` para o terminal interativo. No Windows, clique duas vezes em `TERMINAL.bat` para abrir o mesmo menu. Mantenha a pasta `examples/` junto ao JAR.
+
+O workflow de distribuição gera e valida os dois pacotes no Windows e publica uma versão no GitHub Releases após um build bem-sucedido. O pacote portátil contém um runtime Temurin reduzido e um launcher sem assinatura digital; não é um instalador. As releases incluem checksums SHA-256.
+
+### Laboratório de arquitetura
+
+O debugger gráfico utiliza **o próprio motor Java**, sem uma animação independente:
+
+- Selecione um experimento ou abra uma definição local `.tm`.
+- Ajuste a entrada e o orçamento, depois clique em Reset / load.
+- Execute, pause, avance uma transição ou desfaça passos; controle a velocidade.
+- Inspecione o cabeçote, endereços da fita, estado, transições e células ocupadas.
+- Selecione regras em bifurcações e execute uma busca BFS limitada a partir da configuração inicial, sem alterar o cursor do debugger.
+- Compare o incremento binário com o processador de programa armazenado independente. As contagens pertencem a modelos distintos e não são benchmarks de velocidade.
+
+O laboratório limita a entrada a 256 símbolos, definições a 64 KiB, até 8 fitas e 10.000 transições interativas. A BFS tem limites próprios. A CLI e a API continuam disponíveis para experimentos maiores.
+
+Para desenvolvedores no Windows, `COMPILAR.bat` gera `target/engine.jar` com JDK 21; `VALIDAR.bat` também executa a suíte de regressão independente. O Maven continua disponível para o build completo.
 
 ## O que acontece durante uma computação?
 
@@ -263,7 +292,7 @@ Veja a [documentação técnica](docs/ENGINE.md) (em inglês) para detalhes de a
 
 O motor interpreta tabelas configuráveis, mas ainda não implementa uma máquina universal formalmente codificada em sua própria fita. O alfabeto é implícito; o parser valida a quantidade de símbolos por fita, não um alfabeto declarado separadamente.
 
-A API REST e o debugger gráfico não estão disponíveis; o comando trace e a API Java permitem depuração no terminal. O benchmark local mede cargas específicas, sem afirmar ganhos universais de desempenho.
+Não há API REST. O debugger gráfico e o comando trace utilizam o mesmo motor; o laboratório gráfico tem limites voltados a demonstração e ensino. O benchmark local mede cargas específicas, sem afirmar ganhos universais de desempenho.
 
 O problema da parada não é resolvido por um limite de execução. LIMIT significa apenas que o orçamento fornecido foi atingido.
 

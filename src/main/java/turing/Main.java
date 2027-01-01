@@ -13,6 +13,18 @@ public final class Main {
     public static Definition parse(List<String> lines) { return ProgramParser.parse(lines); }
 
     public static void main(String[] args) {
+        if (args.length == 1 && args[0].equals("gui")) {
+            if (java.awt.GraphicsEnvironment.isHeadless()) {
+                System.err.println("Desktop display is unavailable. Use menu or --help.");
+                System.exit(2);
+            }
+            DesktopLab.launch();
+            return;
+        }
+        if (args.length == 1 && args[0].equals("menu")) {
+            ConsoleLab.run(System.in, System.out, System.err);
+            return;
+        }
         int code = execute(args, System.out, System.err);
         if (code != 0) System.exit(code);
     }
@@ -176,6 +188,8 @@ public final class Main {
     private static void usage(PrintStream out) {
         out.println("""
                 Usage:
+                  java -jar engine.jar gui
+                  java -jar engine.jar menu
                   java -jar engine.jar machine.tm input [limit] [run|trace|search] [maxDiscovered] [maxTransitions]
                   java -jar engine.jar machine.tm input limit bounded maxNonBlankCells
                   java -jar engine.jar machine.tm input limit parallel-search maxDiscovered maxTransitions workers

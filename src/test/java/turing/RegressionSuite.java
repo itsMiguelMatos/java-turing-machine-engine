@@ -41,6 +41,39 @@ public final class RegressionSuite {
         parallelDeterminism();
         checkpointFiles();
         storedProgramModel();
+        labSession();
+    }
+
+    private static void labSession() throws IOException {
+        var lab = new LabSession(example("increment"), "1011", 8);
+        eq("RUNNING", lab.status());
+        eq(0L, lab.tape(0).head());
+        eq(15, lab.tape(0).symbols().length());
+        for (int i = 0; i < 8; i++) check(lab.step(0), "lab step");
+        eq("ACCEPTED", lab.status());
+        eq("1100", lab.machine.tape(0).contents());
+        check(!lab.step(0), "no step after halt");
+        check(lab.machine.undo(), "lab undo");
+        eq("1000", lab.machine.tape(0).contents());
+        check(lab.canStep(), "undo resumes");
+        var capped = new LabSession(example("increment"), "1011", 1);
+        capped.step(0);
+        eq("LIMIT (budget)", capped.status());
+        check(!capped.step(0), "budget stops debugger");
+        var copy = new LabSession(example("copy"), "101", 10);
+        copy.step(0);
+        eq(1, copy.tape(1).occupied());
+        var branch = new LabSession(example("branching"), "", 100);
+        eq(2, branch.machine.choices().size());
+        var report = branch.search();
+        eq(Status.ACCEPTED, report.status());
+        eq(0L, branch.machine.steps());
+        branch.step(1);
+        eq("work", branch.machine.state());
+        var console = new ByteArrayOutputStream();
+        ConsoleLab.run(new ByteArrayInputStream("1\n\n0\n".getBytes(StandardCharsets.UTF_8)),
+                new PrintStream(console), new PrintStream(console));
+        check(console.toString(StandardCharsets.UTF_8).contains("ACCEPTED steps=8"), "console menu increment");
     }
 
     private static Definition example(String file) throws IOException {

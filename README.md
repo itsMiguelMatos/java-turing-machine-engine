@@ -2,13 +2,42 @@
 
 <p align="center"><a href="README.md"><img src="docs/lang-en-en.svg" alt="English" width="160"></a> <a href="README.pt-BR.md"><img src="docs/lang-pt-en.svg" alt="Português (Brasil)" width="160"></a></p>
 
-`Java 21` · `Maven` · `Theory of Computation` · `v0.3.0`
+`Java 21` · `Swing` · `Theory of Computation` · `v0.4.0`
 
 [![Java engine CI](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/itsMiguelMatos/java-turing-machine-engine/actions/workflows/ci.yml)
 
 > The program is the transition table. The Java code is the machine that executes it.
 
 A small computational model built around a question: how much machinery is actually necessary to execute a program? The classical model has no instruction set, stack pointer or arithmetic unit: only a tape, a head and finite rules. Version 0.3 adds a separate stored-program accumulator machine to compare the two models without changing Turing semantics.
+
+## Run it in seconds
+
+[**Download the latest release**](https://github.com/itsMiguelMatos/java-turing-machine-engine/releases) · [Source ZIP](https://github.com/itsMiguelMatos/java-turing-machine-engine/archive/refs/heads/main.zip)
+
+| Distribution | How to start | Requirements |
+| --- | --- | --- |
+| Windows x64 portable | Extract the ZIP, double-click `INICIAR.bat` | None beyond Windows x64; Java runtime included |
+| Java 21 archive | Extract the ZIP, double-click `INICIAR.bat` or use the command below | Java 21 |
+| Source ZIP | Extract, double-click `INICIAR.bat` (builds if necessary) | JDK 21; Maven optional |
+
+On Linux/macOS, from the extracted Java archive: `java -jar engine.jar gui`. Use `menu` instead of `gui` for the interactive terminal. On Windows double-click `TERMINAL.bat` for the same menu. Keep the `examples/` folder beside the JAR and run from that directory.
+
+The release workflow packages and smoke-tests both archives on Windows and publishes a versioned GitHub Release after a successful build. The Windows archive includes an unsigned launcher and a reduced Temurin Java runtime; it is not a Windows installer. Releases contain SHA-256 checksums.
+
+### Architecture Lab
+
+The desktop debugger drives the **actual Java engine**, not a separate animation:
+
+- Pick an example or open a local `.tm` definition.
+- Set input and transition budget, then Reset / load.
+- Run, pause, step, undo; change playback speed.
+- Inspect the active head, signed tape addresses, state, transitions and occupied cells.
+- Select individual rules at branch points; run a bounded BFS from the initial configuration without changing the debug cursor.
+- Compare binary increment against the separate stored-program CPU. Counts are model-specific, not timing benchmarks.
+
+The lab limits inputs to 256 symbols, definitions to 64 KiB, tapes to 8, and interactive execution to 10,000 transitions. BFS uses independent bounded exploration. The CLI and library remain available for larger experiments.
+
+For developers on Windows, `COMPILAR.bat` builds `target/engine.jar` using JDK 21; `VALIDAR.bat` additionally runs the dependency-free regression suite. Maven remains supported for the full build.
 
 ## A computation on paper
 
@@ -300,7 +329,7 @@ See [engine internals](docs/ENGINE.md) for implementation details, complexity, g
 
 ## Notes on the current implementation
 
-The engine interprets configurable transition tables. It is not yet a universal Turing machine encoded as a transition table on its own tape. There is no REST service or graphical debugger; the trace command and library API provide terminal-based debugging. The included benchmark reports local timings without claiming universal performance gains.
+The engine interprets configurable transition tables. It is not yet a universal Turing machine encoded as a transition table on its own tape. There is no REST service. The desktop debugger and trace command inspect the same engine; the desktop is intentionally bounded for teaching and demonstrations. The included benchmark reports local timings without claiming universal performance gains.
 
 A general halting detector is deliberately absent. An execution budget is a resource constraint, not a solution to the halting problem.
 
